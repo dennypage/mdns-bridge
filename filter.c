@@ -67,7 +67,7 @@ static int filter_list_compare(
    const filter_list_t *        l1,
    const filter_list_t *        l2)
 {
-    if (l1->allow_deny != l2->allow_deny || l1->count != l2->count)
+    if (l1->filter_type != l2->filter_type || l1->count != l2->count)
     {
         return 1;
     }
@@ -93,7 +93,7 @@ static int filter_list_compare(
 // Create a filter list
 //
 static filter_list_t * filter_list_create(
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count)
 {
@@ -109,9 +109,9 @@ static filter_list_t * filter_list_create(
     }
 
     // Check for a DENY_ALL filter
-    if (allow_deny == DENY && count == 1 && strcmp(list[0], DENY_ALL_TOKEN) == 0)
+    if (filter_type == DENY && count == 1 && strcmp(list[0], DENY_ALL_TOKEN) == 0)
     {
-        filter_list->allow_deny = DENY_ALL;
+        filter_list->filter_type = DENY_ALL;
         return filter_list;
     }
 
@@ -144,9 +144,9 @@ static filter_list_t * filter_list_create(
         filter_list->names[index] = dns_save_match_name(list[index]);
     }
 
-    // Set the count and allow/deny flag
+    // Set the count and type flag
     filter_list->count = count;
-    filter_list->allow_deny = allow_deny;
+    filter_list->filter_type = filter_type;
 
     // If the new filter list is a duplicate, use the previously cached filter
     for (cache_index = 0; cache_index < filter_list_cache_count; cache_index++)
@@ -189,14 +189,14 @@ static filter_list_t * filter_list_create(
 // Set the global filter list
 //
 void set_global_filter_list(
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count)
 {
     // Create the list
-    global_filter_list = filter_list_create(allow_deny, list, count);
+    global_filter_list = filter_list_create(filter_type, list, count);
 
-    if (global_filter_list->allow_deny == DENY_ALL)
+    if (global_filter_list->filter_type == DENY_ALL)
     {
         fatal("The global filter list cannot be deny all\n");
     }
@@ -208,14 +208,14 @@ void set_global_filter_list(
 //
 void set_interface_inbound_filter_list(
     interface_t *               interface,
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count)
 {
     filter_list_t *             filter_list;
 
     // Create the list
-    filter_list = filter_list_create(allow_deny, list, count);
+    filter_list = filter_list_create(filter_type, list, count);
 
     // Check if this is a duplicate of the global list
     if (filter_list == global_filter_list)
@@ -234,14 +234,14 @@ void set_interface_inbound_filter_list(
 //
 void set_interface_outbound_filter_list(
     interface_t *               interface,
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count)
 {
     filter_list_t *             filter_list;
 
     // Create the list
-    filter_list = filter_list_create(allow_deny, list, count);
+    filter_list = filter_list_create(filter_type, list, count);
 
     // Check if this is a duplicate of the global list
     if (filter_list == global_filter_list)
@@ -261,7 +261,7 @@ void set_interface_outbound_filter_list(
 void set_interface_peer_outbound_filter_list(
     interface_t *               interface,
     interface_t *               peer,
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count)
 {
@@ -278,7 +278,7 @@ void set_interface_peer_outbound_filter_list(
     }
 
     // Create the list
-    filter_list = filter_list_create(allow_deny, list, count);
+    filter_list = filter_list_create(filter_type, list, count);
 
     // Set the peer outbound filter list
     interface->peer_outbound_filter_list[peer->index] = filter_list;
@@ -296,7 +296,7 @@ static unsigned int filter_list_allowed(
     unsigned int                match = 0;
 
     // Check for a DENY_ALL filter
-    if (filter_list->allow_deny == DENY_ALL)
+    if (filter_list->filter_type == DENY_ALL)
     {
         return 0;
     }
@@ -311,8 +311,8 @@ static unsigned int filter_list_allowed(
         }
     }
 
-    if ((match && filter_list->allow_deny == ALLOW) ||
-       (!match && filter_list->allow_deny == DENY))
+    if ((match && filter_list->filter_type == ALLOW) ||
+       (!match && filter_list->filter_type == DENY))
     {
         return 1;
     }

@@ -106,11 +106,11 @@ typedef enum
     ALLOW                       = 0,
     DENY                        = 1,
     DENY_ALL                    = 2
-} filter_allow_deny_t;
+} filter_type_t;
 
 typedef struct
 {
-    filter_allow_deny_t         allow_deny;
+    filter_type_t               filter_type;
     unsigned int                count;
     const dns_match_name_t **   names;
 } filter_list_t;
@@ -233,21 +233,21 @@ extern void os_initialize_sockets(void);
 
 // Set the global filter list
 extern void set_global_filter_list(
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count);
 
 // Set an interface inbound filter list
 extern void set_interface_inbound_filter_list(
     interface_t *               interface,
-    filter_allow_deny_t         allow_deny,
+    filter_type_t               filter_type,
     char **                     list,
     unsigned int                count);
 
 // Set an interface outbound filter list
 extern void set_interface_outbound_filter_list(
     interface_t *               interface,
-    filter_allow_deny_t         allow_deny,
+    filter_type_t               filter_type,
     char **                     list,
     unsigned int                count);
 
@@ -255,7 +255,7 @@ extern void set_interface_outbound_filter_list(
 void set_interface_peer_outbound_filter_list(
     interface_t *               interface,
     interface_t *               peer,
-    const filter_allow_deny_t   allow_deny,
+    const filter_type_t         filter_type,
     char **                     list,
     unsigned int                count);
 

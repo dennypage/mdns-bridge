@@ -570,28 +570,28 @@ static void print_peer_list(
 
 static void print_filter_list(
     char *                      prefix,
-    filter_list_t *             list)
+    filter_list_t *             filter_list)
 {
     unsigned int                index;
     unsigned char               string[DNS_MAX_NAME_LEN];
 
-    if (list == NULL)
+    if (filter_list == NULL)
     {
         printf("%s: none\n", prefix);
         return;
     }
 
-    if (list->allow_deny == DENY_ALL)
+    if (filter_list->filter_type == DENY_ALL)
     {
         printf("%s: (deny all)\n", prefix);
         return;
     }
 
-    printf("%s: (%s) ", prefix, list->allow_deny == ALLOW ? "allow" : "deny");
-    for (index = 0; index < list->count; index++)
+    printf("%s: (%s) ", prefix, filter_list->filter_type == ALLOW ? "allow" : "deny");
+    for (index = 0; index < filter_list->count; index++)
     {
-        dns_labels_to_string(list->names[index]->labels, list->names[index]->length, string);
-        if (index < list->count - 1)
+        dns_labels_to_string(filter_list->names[index]->labels, filter_list->names[index]->length, string);
+        if (index < filter_list->count - 1)
         {
             printf("%s, ", string);
 

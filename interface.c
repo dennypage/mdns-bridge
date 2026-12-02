@@ -114,7 +114,7 @@ filter_list_t * get_filter_list_for_peer(
 
 
 //
-// Build and validate the list of interfaces for an ip type
+// Build and validate the list of interfaces for an IP type
 //
 static void build_interface_list(
     ip_type_t                   ip_type)
