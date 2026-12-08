@@ -49,6 +49,7 @@ static const char *             progname;
 static unsigned int             foreground = 0;
 static unsigned int             flag_syslog = 0;
 unsigned int                    flag_warn = 0;
+unsigned int                    flag_config_only = 0;
 
 // Process ID file
 static const char *             pidfile_name = NULL;
@@ -135,7 +136,7 @@ static void parse_args(
 
     progname = argv[0];
 
-    while((opt = getopt(argc, argv, "hfswc:p:")) != -1)
+    while((opt = getopt(argc, argv, "hfswxc:p:")) != -1)
     {
         switch (opt)
         {
@@ -148,6 +149,9 @@ static void parse_args(
         case 'w':
             flag_warn = 1;
             break;
+        case 'x':
+            flag_config_only = 1;
+            break;
         case 'c':
             config_filename = optarg;
             break;
@@ -156,12 +160,13 @@ static void parse_args(
             break;
         default:
             fprintf(stderr, "Usage:\n");
-            fprintf(stderr, "  %s [-h] [-f] [-s] [-c config_file] [-p pid_file]\n", progname);
+            fprintf(stderr, "  %s [-h] [-f] [-s] [-w] [-x] [-c config_file] [-p pid_file]\n", progname);
             fprintf(stderr, "  options:\n");
             fprintf(stderr, "    -h display usage\n");
             fprintf(stderr, "    -f run in foreground\n");
             fprintf(stderr, "    -s log notifications via syslog\n");
             fprintf(stderr, "    -w warn for mDNS decode errors that are silent by default\n");
+            fprintf(stderr, "    -x dump config and exit\n");
             fprintf(stderr, "    -c configuration file name\n");
             fprintf(stderr, "    -p process id file name\n");
             exit(EXIT_FAILURE);
@@ -297,9 +302,13 @@ int main(
     os_initialize_sockets();
 
     // Dump the configuration
-    if (foreground)
+    if (foreground || flag_config_only)
     {
         dump_config();
+    }
+    if (flag_config_only)
+    {
+        exit(EXIT_SUCCESS);
     }
 
     // Termination handler
