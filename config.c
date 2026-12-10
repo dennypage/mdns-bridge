@@ -501,6 +501,10 @@ void read_config(void)
                 {
                     fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, list_array[0]);
                 }
+                if (peer == interface)
+                {
+                    fatal("%s line %u: An interface cannot have a peer outbound filter list for itself\n", config_filename, config_lineno);
+                }
 
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
                 {
@@ -520,6 +524,10 @@ void read_config(void)
                 if (peer == NULL)
                 {
                     fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, list_array[0]);
+                }
+                if (peer == interface)
+                {
+                    fatal("%s line %u: An interface cannot have a peer outbound filter list for itself\n", config_filename, config_lineno);
                 }
 
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
@@ -548,13 +556,11 @@ void read_config(void)
 // Dump the configuration for human readability
 //
 static void print_peer_list(
-    char *                      prefix,
-    unsigned int                count,
-    interface_t *               list[])
+    interface_t *               list[],
+    unsigned int                count)
 {
     unsigned int                index;
 
-    printf("%s: ", prefix);
     for (index = 0; index < count; index++)
     {
         if (index < count - 1)
@@ -568,39 +574,83 @@ static void print_peer_list(
     }
 }
 
-static void print_filter_list(
-    char *                      prefix,
-    filter_list_t *             filter_list)
+
+static void print_filter_list_section(
+    filter_list_t *             filter_list,
+    filter_section_type_t       section_type,
+    int                         indent)
 {
     unsigned int                index;
     unsigned char               string[DNS_MAX_NAME_LEN];
 
-    if (filter_list == NULL)
+    printf("%*s%s: ", indent, "", section_type == QUERY_SECTION ? "query" : "resource");
+
+    if (filter_list->count[section_type] == 0)
     {
-        printf("%s: none\n", prefix);
+        printf("(%s all)\n", filter_list->type[section_type] == ALLOW ? "allow" : "deny");
         return;
     }
 
-    if (filter_list->filter_type == DENY_ALL)
+    printf("(%s) ", filter_list->type[section_type] == ALLOW ? "allow" : "deny");
+    for (index = 0; index < filter_list->count[section_type]; index++)
     {
-        printf("%s: (deny all)\n", prefix);
-        return;
-    }
-
-    printf("%s: (%s) ", prefix, filter_list->filter_type == ALLOW ? "allow" : "deny");
-    for (index = 0; index < filter_list->count; index++)
-    {
-        dns_labels_to_string(filter_list->names[index]->labels, filter_list->names[index]->length, string);
-        if (index < filter_list->count - 1)
+        dns_labels_to_string(filter_list->names[section_type][index]->labels, filter_list->names[section_type][index]->length, string);
+        if (index < filter_list->count[section_type] - 1)
         {
             printf("%s, ", string);
-
         }
         else
         {
             printf("%s\n", string);
         }
     }
+}
+
+
+static void print_filter_list(
+    filter_list_t *             filter_list,
+    int                         indent)
+{
+    unsigned int                index;
+    unsigned char               string[DNS_MAX_NAME_LEN];
+
+    if (filter_list == NULL)
+    {
+        printf("none (allow all)\n");
+        return;
+    }
+
+    // Are the section filters the same?
+    if (filter_list->type[QUERY_SECTION] == filter_list->type[RESOURCE_SECTION] &&
+        filter_list->count[QUERY_SECTION] == filter_list->count[RESOURCE_SECTION] &&
+        filter_list->names[QUERY_SECTION] == filter_list->names[RESOURCE_SECTION])
+    {
+        if (filter_list->count[QUERY_SECTION] == 0)
+        {
+            printf("(%s all)\n", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
+            return;
+        }
+
+        printf("(%s) ", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
+        for (index = 0; index < filter_list->count[QUERY_SECTION]; index++)
+        {
+            dns_labels_to_string(filter_list->names[QUERY_SECTION][index]->labels, filter_list->names[QUERY_SECTION][index]->length, string);
+            if (index < filter_list->count[QUERY_SECTION] - 1)
+            {
+                printf("%s, ", string);
+            }
+            else
+            {
+                printf("%s\n", string);
+            }
+        }
+        return;
+    }
+
+    // Different filters for query and resource sections
+    printf("\n");
+    print_filter_list_section(filter_list, QUERY_SECTION, indent + 2);
+    print_filter_list_section(filter_list, RESOURCE_SECTION, indent + 2);
 }
 
 static void print_interface_ip(
@@ -619,8 +669,8 @@ static void print_interface_ip(
 
     if (interface->disable_ip[ip_type] == 0)
     {
-        printf("  %s configuration:\n", ip_type == IPV4 ? "IPv4" : "IPv6");
-        printf("   address: %s\n", ip_type == IPV4 ? interface->ipv4_addr_str : interface->ipv6_addr_str);
+        printf("    %s configuration:\n", ip_type == IPV4 ? "IPv4" : "IPv6");
+        printf("      address: %s\n", ip_type == IPV4 ? interface->ipv4_addr_str : interface->ipv6_addr_str);
 
         // Print peer interface list
         for (peer_index = 0; peer_index < configured_interface_count; peer_index++)
@@ -632,7 +682,7 @@ static void print_interface_ip(
             }
             break;
         }
-        printf("   peer interfaces: %s", peer->name);
+        printf("      peer interfaces: %s", peer->name);
         for (peer_index = peer_index + 1; peer_index < configured_interface_count; peer_index++)
         {
             peer = &configured_interface_list[peer_index];
@@ -673,8 +723,8 @@ static void print_interface_ip(
 
             if (peer2_index >= peer_index)
             {
-                printf("   source %u:\n", count++);
-                printf("    interfaces: %s", peer->name);
+                printf("      source %u:\n", count++);
+                printf("        interfaces: %s", peer->name);
                 for (peer2_index = peer_index + 1; peer2_index < configured_interface_count; peer2_index++)
                 {
                     peer2 = &configured_interface_list[peer2_index];
@@ -688,8 +738,8 @@ static void print_interface_ip(
                         printf(", %s", peer2->name);
                     }
                 }
-                printf("\n");
-                print_filter_list("    filter", filter_list);
+                printf("\n        filter: ");
+                print_filter_list(filter_list, 8);
             }
         }
 
@@ -700,14 +750,16 @@ static void print_interface_ip(
         {
             peer_filter = peer_filter_list[peer_filter_index];
 
-            printf("   destination %u:\n", count++);
-            print_peer_list("    interfaces", peer_filter->peer_count, peer_filter->peer_list);
-            print_filter_list("    filter", peer_filter_list[peer_filter_index]->filter);
+            printf("      destination %u:\n", count++);
+            printf("        interfaces: ");
+            print_peer_list(peer_filter->peer_list, peer_filter->peer_count);
+            printf("        filter: ");
+            print_filter_list(peer_filter_list[peer_filter_index]->filter, 8);
         }
     }
     else
     {
-        printf("  %s disabled\n", ip_type == IPV4 ? "IPv4" : "IPv6");
+        printf("    %s configuration: disabled\n", ip_type == IPV4 ? "IPv4" : "IPv6");
     }
 }
 
@@ -719,17 +771,11 @@ void dump_config(void)
 
     // Global section
     printf("\nGlobal settings:\n");
-    if (global_disable_ipv4) {
-        printf(" disable ipv4 = true\n");
-    } else {
-        printf(" disable ipv4 = false\n");
-    }
-    if (global_disable_ipv6) {
-        printf(" disable ipv6 = true\n");
-    } else {
-        printf(" disable ipv6 = false\n");
-    }
-    print_filter_list(" global filter", global_filter_list);
+    printf("  disable ipv4 = %s\n", global_disable_ipv4 ? "true" : "false");
+    printf("  disable ipv6 = %s\n", global_disable_ipv6 ? "true" : "false");
+
+    printf("  global filter: ");
+    print_filter_list(global_filter_list, 2);
     printf("\n");
 
     printf("Interfaces:\n");
@@ -737,21 +783,23 @@ void dump_config(void)
     for (interface_index = 0; interface_index < configured_interface_count; interface_index++)
     {
         interface = &configured_interface_list[interface_index];
-        printf(" %s:\n", interface->name);
+        printf("  %s:\n", interface->name);
 
         // Print interface configuration
-        print_filter_list("  inbound filter", interface->inbound_filter_list);
-        print_filter_list("  outbound filter", interface->outbound_filter_list);
+        printf("    inbound filter: ");
+        print_filter_list(interface->inbound_filter_list, 4);
+        printf("    outbound filter: ");
+        print_filter_list(interface->outbound_filter_list, 4);
 
         if (interface->peer_outbound_filter_list)
         {
-            printf("  peer specific outbound filters:\n");
+            printf("    peer specific outbound filters:\n");
             for (index = 0; index < configured_interface_count; index++)
             {
                 if (interface->peer_outbound_filter_list[index])
                 {
-                    printf("   %s", configured_interface_list[index].name);
-                    print_filter_list("", interface->peer_outbound_filter_list[index]);
+                    printf("      %s: ", configured_interface_list[index].name);
+                    print_filter_list(interface->peer_outbound_filter_list[index], 6);
                 }
             }
         }
