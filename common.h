@@ -100,19 +100,25 @@ typedef struct
 } dns_match_name_t;
 
 
-// Filter list structure
+// Filter list structures
 typedef enum
 {
-    ALLOW                       = 0,
-    DENY                        = 1,
-    DENY_ALL                    = 2
+    ALLOW                       = 1,
+    DENY                        = 2,
 } filter_type_t;
+
+typedef enum
+{
+    QUERY_SECTION               = 0,
+    RESOURCE_SECTION            = 1
+} filter_section_type_t;
+#define NUM_FILTER_SECTION_TYPES 2
 
 typedef struct
 {
-    filter_type_t               filter_type;
-    unsigned int                count;
-    const dns_match_name_t **   names;
+    filter_type_t               type[NUM_FILTER_SECTION_TYPES];
+    unsigned int                count[NUM_FILTER_SECTION_TYPES];
+    const dns_match_name_t **   names[NUM_FILTER_SECTION_TYPES];
 } filter_list_t;
 
 
@@ -233,21 +239,21 @@ extern void os_initialize_sockets(void);
 
 // Set the global filter list
 extern void set_global_filter_list(
-    const filter_type_t         filter_type,
+    const filter_type_t         type,
     char **                     list,
     unsigned int                count);
 
 // Set an interface inbound filter list
 extern void set_interface_inbound_filter_list(
     interface_t *               interface,
-    filter_type_t               filter_type,
+    filter_type_t               type,
     char **                     list,
     unsigned int                count);
 
 // Set an interface outbound filter list
 extern void set_interface_outbound_filter_list(
     interface_t *               interface,
-    filter_type_t               filter_type,
+    filter_type_t               type,
     char **                     list,
     unsigned int                count);
 
@@ -255,18 +261,22 @@ extern void set_interface_outbound_filter_list(
 void set_interface_peer_outbound_filter_list(
     interface_t *               interface,
     interface_t *               peer,
-    const filter_type_t         filter_type,
+    const filter_type_t         type,
     char **                     list,
     unsigned int                count);
 
-// Check if an inbound name is allowed by the global and inbound interface filter lists
-extern unsigned int allowed_inbound(
-    const interface_t *         interface,
+//
+// Check if a section/name is allowed by a filter list
+//
+unsigned int filter_allowed(
+    const filter_list_t *       filter_list,
+    const filter_section_type_t section_type,
     const dns_name_t *          name);
 
-// Check if an inbound name is allowed by an outbound interface filter list
-unsigned int allowed_outbound(
+// Check if an section/name is allowed by both a filter list and the global filter list
+extern unsigned int filter_allowed_with_global(
     const filter_list_t *       filter_list,
+    filter_section_type_t       section_type,
     const dns_name_t *          name);
 
 

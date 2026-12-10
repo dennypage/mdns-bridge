@@ -36,8 +36,13 @@
 #include "common.h"
 
 
-// Token used to indicate a DENY_ALL filter
-#define DENY_ALL_TOKEN          "<all>"
+// Token used to indicate an ALL list (same as an empty list)
+#define ALL_TOKEN          "<all>"
+
+// Token used to indicate an query or resource only filters
+#define Q_ONLY_TOKEN       "<q-only>"
+#define R_ONLY_TOKEN       "<r-only>"
+
 
 
 // The global filter list
@@ -49,8 +54,9 @@ static unsigned int             filter_list_cache_allocated = 0;
 static unsigned int             filter_list_cache_count = 0;
 
 
+
 //
-// Compare two strings for sort
+// Sort a list array and remove duplicates
 //
 static int qsort_strcmp(
     const void *                p1,
@@ -59,64 +65,21 @@ static int qsort_strcmp(
     return strcmp(*(const char **) p1, *(const char **) p2);
 }
 
-
-//
-// Compare two filter lists for equality
-//
-static int filter_list_compare(
-   const filter_list_t *        l1,
-   const filter_list_t *        l2)
-{
-    if (l1->filter_type != l2->filter_type || l1->count != l2->count)
-    {
-        return 1;
-    }
-
-    for (unsigned int index = 0; index < l1->count; index++)
-    {
-        if (l1->names[index]->length != l2->names[index]->length)
-        {
-            return 1;
-        }
-
-        if (memcmp (l1->names[index]->labels, l2->names[index]->labels, l1->names[index]->length))
-        {
-            return 1;
-        }
-    }
-
-    return 0;
-}
-
-
-//
-// Create a filter list
-//
-static filter_list_t * filter_list_create(
-    const filter_type_t         filter_type,
+static unsigned int qsort_list(
     char **                     list,
     unsigned int                count)
 {
-    filter_list_t *             filter_list;
-    unsigned int                cache_index;
     unsigned int                index;
 
-    // Allocate the filter list
-    filter_list = calloc(1, sizeof(filter_list_t));
-    if (filter_list == NULL)
+    if (count == 0)
     {
-        fatal("Cannot allocate memory: %s\n", strerror(errno));
+        return 0;
     }
 
-    // Check for a DENY_ALL filter
-    if (filter_type == DENY && count == 1 && strcmp(list[0], DENY_ALL_TOKEN) == 0)
-    {
-        filter_list->filter_type = DENY_ALL;
-        return filter_list;
-    }
-
-    // Sort the array and remove duplicates
+    // Sort the list
     qsort(list, count, sizeof(list[0]), qsort_strcmp);
+
+    // Remove duplicates
     for (index = 1; index < count; index++)
     {
         if (strcmp(list[index - 1], list[index]) == 0)
@@ -130,23 +93,153 @@ static filter_list_t * filter_list_create(
         }
     }
 
-    // Allocate the name list
-    filter_list->names = calloc(count, sizeof(dns_match_name_t *));
-    if (filter_list->names == NULL)
+    return count;
+}
+
+
+//
+// Compare two filter lists for equality
+//
+static int filter_list_compare(
+   const filter_list_t *        l1,
+   const filter_list_t *        l2)
+{
+    // Compare the type and count of each list
+    if (l1->type[QUERY_SECTION] != l2->type[QUERY_SECTION] || l1->count[QUERY_SECTION] != l2->count[QUERY_SECTION])
+    {
+        return 1;
+    }
+    if (l1->type[RESOURCE_SECTION] != l2->type[RESOURCE_SECTION] || l1->count[RESOURCE_SECTION] != l2->count[RESOURCE_SECTION])
+    {
+        return 1;
+    }
+
+    // Compare the names in the query section
+    if (l1->count[QUERY_SECTION])
+    {
+        for (unsigned int index = 0; index < l1->count[QUERY_SECTION]; index++)
+        {
+            if (l1->names[QUERY_SECTION][index]->length != l2->names[QUERY_SECTION][index]->length)
+            {
+                return 1;
+            }
+
+            if (memcmp (l1->names[QUERY_SECTION][index]->labels, l2->names[QUERY_SECTION][index]->labels, l1->names[QUERY_SECTION][index]->length))
+            {
+                return 1;
+            }
+        }
+    }
+
+    // Compare the names in the resource section
+    if (l1->count[RESOURCE_SECTION])
+    {
+        for (unsigned int index = 0; index < l1->count[RESOURCE_SECTION]; index++)
+        {
+            if (l1->names[RESOURCE_SECTION][index]->length != l2->names[RESOURCE_SECTION][index]->length)
+            {
+                return 1;
+            }
+
+            if (memcmp (l1->names[RESOURCE_SECTION][index]->labels, l2->names[RESOURCE_SECTION][index]->labels, l1->names[RESOURCE_SECTION][index]->length))
+            {
+                return 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+
+//
+// Create a filter list
+//
+static filter_list_t * filter_list_create(
+    const filter_type_t         q_type,
+    unsigned int                q_count,
+    char **                     q_list,
+    const filter_type_t         r_type,
+    unsigned int                r_count,
+    char **                     r_list)
+{
+    filter_list_t *             filter_list;
+    unsigned int                cache_index;
+    unsigned int                index;
+
+    // Allocate the filter list
+    filter_list = calloc(1, sizeof(filter_list_t));
+    if (filter_list == NULL)
     {
         fatal("Cannot allocate memory: %s\n", strerror(errno));
     }
 
-    // Save the filter names
-    for (index = 0; index < count; index++)
+    // An ALL token list is equivalent to an empty list
+    if (q_count == 1 && strcmp(q_list[0], ALL_TOKEN) == 0)
     {
-        // NB: dns_save_name calls fatal() on any error
-        filter_list->names[index] = dns_save_match_name(list[index]);
+        q_count = 0;
+        q_list = NULL;
+    }
+    if (r_count == 1 && strcmp(r_list[0], ALL_TOKEN) == 0)
+    {
+        r_count = 0;
+        r_list = NULL;
     }
 
-    // Set the count and type flag
-    filter_list->count = count;
-    filter_list->filter_type = filter_type;
+    // Set the query filter
+    filter_list->type[QUERY_SECTION] = q_type;
+    if (q_count)
+    {
+        // Sort the array and remove duplicates
+        q_count = qsort_list(q_list, q_count);
+
+        // Allocate the name list
+        filter_list->names[QUERY_SECTION] = calloc(q_count, sizeof(dns_match_name_t *));
+        if (filter_list->names[QUERY_SECTION] == NULL)
+        {
+            fatal("Cannot allocate memory: %s\n", strerror(errno));
+        }
+
+        // Save the filter names
+        for (index = 0; index < q_count; index++)
+        {
+            // NB: dns_save_name calls fatal() on any error
+            filter_list->names[QUERY_SECTION][index] = dns_save_match_name(q_list[index]);
+        }
+    }
+    filter_list->count[QUERY_SECTION] = q_count;
+
+    // Set the resource filter
+    filter_list->type[RESOURCE_SECTION] = r_type;
+    if (r_count)
+    {
+        if (r_count == q_count && r_list == q_list)
+        {
+            // If the resource array is the same as the query array, use the existing array
+            filter_list->names[RESOURCE_SECTION] = filter_list->names[QUERY_SECTION];
+        }
+        else
+        {
+
+            // Sort the array and remove duplicates
+            r_count = qsort_list(r_list, r_count);
+
+            // Allocate the name list
+            filter_list->names[RESOURCE_SECTION] = calloc(r_count, sizeof(dns_match_name_t *));
+            if (filter_list->names[RESOURCE_SECTION] == NULL)
+            {
+                fatal("Cannot allocate memory: %s\n", strerror(errno));
+            }
+
+            // Save the filter names
+            for (index = 0; index < r_count; index++)
+            {
+                // NB: dns_save_name calls fatal() on any error
+                filter_list->names[RESOURCE_SECTION][index] = dns_save_match_name(r_list[index]);
+            }
+        }
+    }
+    filter_list->count[RESOURCE_SECTION] = r_count;
 
     // If the new filter list is a duplicate, use the previously cached filter
     for (cache_index = 0; cache_index < filter_list_cache_count; cache_index++)
@@ -154,11 +247,24 @@ static filter_list_t * filter_list_create(
         if (filter_list_compare(filter_list, filter_list_cache[cache_index]) == 0)
         {
             // Destroy the new filter
-            for (index = 0; index < filter_list->count; index++)
+            if (filter_list->count[QUERY_SECTION])
             {
-                free((void *) filter_list->names[index]);
+                for (index = 0; index < filter_list->count[QUERY_SECTION]; index++)
+                {
+                    free((void *) filter_list->names[QUERY_SECTION][index]);
+                }
+
+                free(filter_list->names[QUERY_SECTION]);
             }
-            free(filter_list->names);
+            if (filter_list->count[RESOURCE_SECTION] && filter_list->names[RESOURCE_SECTION] != filter_list->names[QUERY_SECTION])
+            {
+                for (index = 0; index < filter_list->count[RESOURCE_SECTION]; index++)
+                {
+                    free((void *) filter_list->names[RESOURCE_SECTION][index]);
+                }
+
+                free(filter_list->names[RESOURCE_SECTION]);
+            }
             free(filter_list);
 
             // Return the previously cached filter
@@ -188,17 +294,26 @@ static filter_list_t * filter_list_create(
 //
 // Set the global filter list
 //
-void set_global_filter_list(
-    const filter_type_t         filter_type,
-    char **                     list,
-    unsigned int                count)
+void _set_global_filter_list(
+    const filter_type_t         q_type,
+    unsigned int                q_count,
+    char **                     q_list,
+    const filter_type_t         r_type,
+    unsigned int                r_count,
+    char **                     r_list)
 {
     // Create the list
-    global_filter_list = filter_list_create(filter_type, list, count);
+    global_filter_list = filter_list_create(q_type, q_count, q_list, r_type, r_count, r_list);
 
-    if (global_filter_list->filter_type == DENY_ALL)
+    // Check that the global filter list does not deny all of either section type,
+    // which would prevent any mDNS messages from being processed.
+    if (global_filter_list->type[QUERY_SECTION] == DENY && global_filter_list->count[QUERY_SECTION] == 0)
     {
-        fatal("The global filter list cannot be deny all\n");
+        fatal("The global filter cannot deny all queries\n");
+    }
+    if (global_filter_list->type[RESOURCE_SECTION] == DENY && global_filter_list->count[RESOURCE_SECTION] == 0)
+    {
+        fatal("The global filter cannot deny all resource records\n");
     }
 }
 
@@ -206,16 +321,19 @@ void set_global_filter_list(
 //
 // Set an interface inbound filter list
 //
-void set_interface_inbound_filter_list(
+void _set_interface_inbound_filter_list(
     interface_t *               interface,
-    const filter_type_t         filter_type,
-    char **                     list,
-    unsigned int                count)
+    const filter_type_t         q_type,
+    unsigned int                q_count,
+    char **                     q_list,
+    const filter_type_t         r_type,
+    unsigned int                r_count,
+    char **                     r_list)
 {
     filter_list_t *             filter_list;
 
     // Create the list
-    filter_list = filter_list_create(filter_type, list, count);
+    filter_list = filter_list_create(q_type, q_count, q_list, r_type, r_count, r_list);
 
     // Check if this is a duplicate of the global list
     if (filter_list == global_filter_list)
@@ -232,16 +350,19 @@ void set_interface_inbound_filter_list(
 //
 // Set an interface outbound filter list
 //
-void set_interface_outbound_filter_list(
+void _set_interface_outbound_filter_list(
     interface_t *               interface,
-    const filter_type_t         filter_type,
-    char **                     list,
-    unsigned int                count)
+    const filter_type_t         q_type,
+    unsigned int                q_count,
+    char **                     q_list,
+    const filter_type_t         r_type,
+    unsigned int                r_count,
+    char **                     r_list)
 {
     filter_list_t *             filter_list;
 
     // Create the list
-    filter_list = filter_list_create(filter_type, list, count);
+    filter_list = filter_list_create(q_type, q_count, q_list, r_type, r_count, r_list);
 
     // Check if this is a duplicate of the global list
     if (filter_list == global_filter_list)
@@ -258,12 +379,15 @@ void set_interface_outbound_filter_list(
 //
 // Set an interface peer outbound filter list
 //
-void set_interface_peer_outbound_filter_list(
+void _set_interface_peer_outbound_filter_list(
     interface_t *               interface,
     interface_t *               peer,
-    const filter_type_t         filter_type,
-    char **                     list,
-    unsigned int                count)
+    const filter_type_t         q_type,
+    unsigned int                q_count,
+    char **                     q_list,
+    const filter_type_t         r_type,
+    unsigned int                r_count,
+    char **                     r_list)
 {
     filter_list_t *             filter_list;
 
@@ -278,7 +402,7 @@ void set_interface_peer_outbound_filter_list(
     }
 
     // Create the list
-    filter_list = filter_list_create(filter_type, list, count);
+    filter_list = filter_list_create(q_type, q_count, q_list, r_type, r_count, r_list);
 
     // Set the peer outbound filter list
     interface->peer_outbound_filter_list[peer->index] = filter_list;
@@ -286,33 +410,160 @@ void set_interface_peer_outbound_filter_list(
 
 
 //
-// Check if a name is allowed by a filter list
+// All code above this point treats the query and resource filters as
+// completely separate lists. It is possible that the configuration will
+// be expanded in the future to allow the query and resource lists to be
+// specified independently, however the configuration code as it currently
+// stands only allows a single list of names to be specified, with an
+// option to restrict the list to either the query or resource sections.
+// The code below provides the glue to support the current configuration.
 //
-static unsigned int filter_list_allowed(
+
+//
+// Set the global filter list
+//
+void set_global_filter_list(
+    const filter_type_t         type,
+    char **                     list,
+    unsigned int                count)
+{
+    if (count)
+    {
+        if (strcmp(list[0], Q_ONLY_TOKEN) == 0 || strcmp(list[0], R_ONLY_TOKEN) == 0)
+        {
+            fatal("The '%s' token cannot be used in the global filter\n", list[0]);
+        }
+    }
+
+     _set_global_filter_list(type, count, list, type, count, list);
+}
+
+
+//
+// Set an interface inbound filter list
+//
+void set_interface_inbound_filter_list(
+    interface_t *               interface,
+    const filter_type_t         type,
+    char **                     list,
+    unsigned int                count)
+{
+    if (count)
+    {
+        if (strcmp(list[0], Q_ONLY_TOKEN) == 0)
+        {
+            _set_interface_inbound_filter_list(interface, type, count - 1, list + 1, (type == ALLOW) ? DENY : ALLOW, 0, NULL);
+            return;
+        }
+        else if (strcmp(list[0], R_ONLY_TOKEN) == 0)
+        {
+            _set_interface_inbound_filter_list(interface, (type == ALLOW) ? DENY : ALLOW, 0, NULL, type, count - 1, list + 1);
+            return;
+        }
+    }
+
+    // If no query or resource only token was specified, use the same list for both
+    _set_interface_inbound_filter_list(interface, type, count, list, type, count, list);
+}
+
+
+//
+// Set an interface outbound filter list
+//
+void set_interface_outbound_filter_list(
+    interface_t *               interface,
+    const filter_type_t         type,
+    char **                     list,
+    unsigned int                count)
+{
+    if (count)
+    {
+        if (strcmp(list[0], Q_ONLY_TOKEN) == 0)
+        {
+            _set_interface_outbound_filter_list(interface, type, count - 1, list + 1, (type == ALLOW) ? DENY : ALLOW, 0, NULL);
+            return;
+        }
+        else if (strcmp(list[0], R_ONLY_TOKEN) == 0)
+        {
+            _set_interface_outbound_filter_list(interface, (type == ALLOW) ? DENY : ALLOW, 0, NULL, type, count - 1, list + 1);
+            return;
+        }
+    }
+
+    // If no query or resource only token was specified, use the same list for both
+    _set_interface_outbound_filter_list(interface, type, count, list, type, count, list);
+}
+
+
+//
+// Set an interface peer outbound filter list
+//
+void set_interface_peer_outbound_filter_list(
+    interface_t *               interface,
+    interface_t *               peer,
+    const filter_type_t         type,
+    char **                     list,
+    unsigned int                count)
+{
+    if (count)
+    {
+        if (strcmp(list[0], Q_ONLY_TOKEN) == 0)
+        {
+            _set_interface_peer_outbound_filter_list(interface, peer, type, count - 1, list + 1, (type == ALLOW) ? DENY : ALLOW, 0, NULL);
+            return;
+        }
+        else if (strcmp(list[0], R_ONLY_TOKEN) == 0)
+        {
+            _set_interface_peer_outbound_filter_list(interface, peer, (type == ALLOW) ? DENY : ALLOW, 0, NULL, type, count - 1, list + 1);
+            return;
+        }
+    }
+
+    // If no query or resource only token was specified, use the same list for both
+    _set_interface_peer_outbound_filter_list(interface, peer, type, count, list, type, count, list);
+}
+
+//
+// Check if a section/name is allowed by a filter list
+//
+unsigned int filter_allowed(
     const filter_list_t *       filter_list,
+    const filter_section_type_t section_type,
     const dns_name_t *          name)
 {
+    unsigned int                match;
     unsigned int                index;
-    unsigned int                match = 0;
 
-    // Check for a DENY_ALL filter
-    if (filter_list->filter_type == DENY_ALL)
+    // If there is no filter, then everything is allowed
+    if (filter_list == NULL)
     {
-        return 0;
+        return 1;
+    }
+
+    // If there is no name, check for a DENY ALL of the section
+    if (name == NULL)
+    {
+        return (filter_list->type[section_type] != DENY || filter_list->count[section_type] != 0);
+    }
+
+    // Check for a ALLOW/DENY ALL filter
+    if (filter_list->count[section_type] == 0)
+    {
+        return(filter_list->type[section_type] == ALLOW);
     }
 
     // Check for a match in the filter list
-    for (index = 0; index < filter_list->count; index++)
+    match = 0;
+    for (index = 0; index < filter_list->count[section_type]; index++)
     {
-        if (dns_subset_match(name, filter_list->names[index]))
+        if (dns_subset_match(name, filter_list->names[section_type][index]))
         {
             match = 1;
             break;
         }
     }
-
-    if ((match && filter_list->filter_type == ALLOW) ||
-       (!match && filter_list->filter_type == DENY))
+    if ((match && filter_list->type[section_type] == ALLOW) ||
+       (!match && filter_list->type[section_type] == DENY))
     {
         return 1;
     }
@@ -322,44 +573,19 @@ static unsigned int filter_list_allowed(
 
 
 //
-// Check if an name is allowed by the global and interface inbound filter lists
+// Check if an section/name is allowed by both a filter list and the global filter list
 //
-unsigned int allowed_inbound(
-    const interface_t *         interface,
-    const dns_name_t *          name)
-{
-    unsigned int                allowed = 1;
-
-    // Check the global filter list
-    if (global_filter_list)
-    {
-        allowed = filter_list_allowed(global_filter_list, name);
-    }
-
-    // Check the interface filter list
-    if (allowed && interface->inbound_filter_list)
-    {
-        allowed = filter_list_allowed(interface->inbound_filter_list, name);
-    }
-
-    return allowed;
-}
-
-
-//
-// Check if an name is allowed by an interface outbound filter list
-//
-unsigned int allowed_outbound(
+unsigned int filter_allowed_with_global(
     const filter_list_t *       filter_list,
+    const filter_section_type_t section_type,
     const dns_name_t *          name)
 {
-    unsigned int                allowed = 1;
-
     // Check the filter list
-    if (filter_list)
+    if (filter_allowed(filter_list, section_type, name) == 0)
     {
-        allowed = filter_list_allowed(filter_list, name);
+        return 0;
     }
 
-    return allowed;
+    // And the global filter list
+    return(filter_allowed(global_filter_list, section_type, name));
 }
