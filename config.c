@@ -69,6 +69,26 @@ static unsigned int                     config_lineno = 0;
 
 
 //
+// Log a fatal configuration error
+//
+__attribute__ ((format (printf, 1, 2)))
+static void config_fatal(
+    const char *                format,
+    ...)
+{
+    va_list                     args;
+    char                        error_str[1024];
+
+    // Format the error string
+    va_start(args, format);
+    vsnprintf(error_str, sizeof(error_str), format, args);
+    va_end(args);
+
+    fatal("%s line %u: %s\n", config_filename, config_lineno, error_str);
+}
+
+
+//
 // Trim (skip) leading whitespace from a string
 //
 static char * trim_leading_whitespace(
@@ -119,7 +139,7 @@ static char * split_keyvalue(
     value = strchr(line, '=');
     if (value == NULL)
     {
-        fatal("%s line %u: Syntax error - missing assignment\n", config_filename, config_lineno);
+        config_fatal("Syntax error - missing assignment");
     }
     *value = '\0';
 
@@ -127,14 +147,14 @@ static char * split_keyvalue(
     trim_trailing_whitespace(line);
     if (*line == '\0')
     {
-        fatal("%s line %u: Syntax error - missing key\n", config_filename, config_lineno);
+        config_fatal("Syntax error - missing key");
     }
 
     // Trim the value and ensure it is not empty
     value = trim_leading_whitespace(value + 1);
     if (*value == '\0')
     {
-        fatal("%s line %u: Syntax error - missing value\n", config_filename, config_lineno);
+        config_fatal("Syntax error - missing value");
     }
 
     return (value);
@@ -160,7 +180,7 @@ static unsigned int split_comma_list(
         {
             if (index + 1 >= MAX_LIST_ARRAY)
             {
-                fatal("%s line %u: Invalid list - elements exceed max allowed (%u)\n", config_filename, config_lineno, MAX_LIST_ARRAY);
+                config_fatal("Invalid list - elements exceed max allowed (%u)", MAX_LIST_ARRAY);
             }
 
             // Terminate the current element
@@ -170,14 +190,14 @@ static unsigned int split_comma_list(
             // Ensure the current element is not empty
             if (*array[index] == '\0')
             {
-                fatal("%s line %u: Invalid list - empty element\n", config_filename, config_lineno);
+                config_fatal("Invalid list - empty element");
             }
 
             // Insure the next element is not empty
             str = trim_leading_whitespace(str + 1);
             if (*str == '\0')
             {
-                fatal("%s line %u: Invalid list - empty element\n", config_filename, config_lineno);
+                config_fatal("Invalid list - empty element");
             }
 
             // Add the new element to the array
@@ -272,13 +292,13 @@ void read_config(void)
             list_array_count = split_comma_list(value, list_array);
             if (list_array_count < 2)
             {
-                fatal("%s line %u: A minimum of 2 interfaces are required\n", config_filename, config_lineno);
+                config_fatal("A minimum of 2 interfaces are required");
             }
 
             // Error if an interface list was previously defined
             if (configured_interface_list)
             {
-                fatal("%s line %u: Only one interface list is allowed\n", config_filename, config_lineno);
+                config_fatal("Only one interface list is allowed");
             }
 
             // Set the interface list
@@ -296,7 +316,7 @@ void read_config(void)
             }
             else
             {
-                fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV4, value);
+                config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV4, value);
             }
         }
         else if (strcmp(line, KEY_DISABLE_IPV6) == 0)
@@ -311,7 +331,7 @@ void read_config(void)
             }
             else
             {
-                fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV6, value);
+                config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV6, value);
             }
         }
         else if (strcmp(line, KEY_DISABLE_PACKET_FILTERING) == 0)
@@ -324,7 +344,7 @@ void read_config(void)
         {
             if (global_filter_list)
             {
-                fatal("%s line %u: Only one global filter list is allowed\n", config_filename, config_lineno);
+                config_fatal("Only one global filter list is allowed");
             }
 
             list_array_count = split_comma_list(value, list_array);
@@ -334,7 +354,7 @@ void read_config(void)
         {
             if (global_filter_list)
             {
-                fatal("%s line %u: Only one global filter list is allowed\n", config_filename, config_lineno);
+                config_fatal("Only one global filter list is allowed");
             }
 
             list_array_count = split_comma_list(value, list_array);
@@ -342,7 +362,7 @@ void read_config(void)
         }
         else
         {
-            fatal("%s line %u: Unknown [global] parameter \"%s\"\n", config_filename, config_lineno, line);
+            config_fatal("Unknown [global] parameter \"%s\"", line);
         }
     }
 
@@ -379,7 +399,7 @@ void read_config(void)
         len = strlen(line);
         if (len == 0 || line[len - 1] != ']')
         {
-            fatal("%s line %u: Syntax error\n", config_filename, config_lineno);
+            config_fatal("Syntax error");
         }
         line[len - 1] = '\0';
 
@@ -389,14 +409,14 @@ void read_config(void)
         // Insure the interface name is valid
         if (strlen(line) == 0 || strpbrk(line, "[]") != NULL)
         {
-            fatal("%s line %u: Syntax error\n", config_filename, config_lineno);
+            config_fatal("Syntax error");
         }
 
         // Find the interface
         interface = get_interface_by_name(line);
         if (interface == NULL)
         {
-            fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, line);
+            config_fatal("Interface \"%s\" is not in the [global] interfaces list", line);
         }
 
         // Read the rest of the interface section
@@ -420,13 +440,13 @@ void read_config(void)
                 {
                     if (global_disable_ipv4)
                     {
-                        fatal("%s line %u: IPv4 is globally disabled\n", config_filename, config_lineno);
+                        config_fatal("IPv4 is globally disabled");
                     }
                     interface->disable_ip[IPV4] = 0;
                 }
                 else
                 {
-                    fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV4, value);
+                    config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV4, value);
                 }
             }
             else if (strcmp(line, KEY_DISABLE_IPV6) == 0)
@@ -439,20 +459,20 @@ void read_config(void)
                 {
                     if (global_disable_ipv6)
                     {
-                        fatal("%s line %u: IPv6 is globally disabled\n", config_filename, config_lineno);
+                        config_fatal("IPv6 is globally disabled");
                     }
                     interface->disable_ip[IPV6] = 0;
                 }
                 else
                 {
-                    fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV6, value);
+                    config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV6, value);
                 }
             }
             else if (strcmp(line, KEY_ALLOW_INBOUND_FILTERS) == 0)
             {
                 if (interface->inbound_filter_list)
                 {
-                    fatal("%s line %u: Only one inbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one inbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
@@ -462,7 +482,7 @@ void read_config(void)
             {
                 if (interface->inbound_filter_list)
                 {
-                    fatal("%s line %u: Only one inbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one inbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
@@ -472,7 +492,7 @@ void read_config(void)
             {
                 if (interface->outbound_filter_list)
                 {
-                    fatal("%s line %u: Only one outbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one outbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
@@ -482,7 +502,7 @@ void read_config(void)
             {
                 if (interface->outbound_filter_list)
                 {
-                    fatal("%s line %u: Only one outbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one outbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
@@ -493,18 +513,22 @@ void read_config(void)
                 list_array_count = split_comma_list(value, list_array);
                 if (list_array_count < 2)
                 {
-                    fatal("%s line %u: missing filter\n", config_filename, config_lineno);
+                    config_fatal("Missing filter");
                 }
 
                 peer = get_interface_by_name(list_array[0]);
                 if (peer == NULL)
                 {
-                    fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, list_array[0]);
+                    config_fatal("Interface \"%s\" is not in the [global] interfaces list", list_array[0]);
+                }
+                if (peer == interface)
+                {
+                    config_fatal("An interface cannot have a peer outbound filter list for itself");
                 }
 
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
                 {
-                    fatal("%s line %u: Only one peer outbound filter list per peer is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one peer outbound filter list per peer is allowed");
                 }
                 set_interface_peer_outbound_filter_list(interface, peer, ALLOW, &list_array[1], list_array_count - 1);
             }
@@ -513,7 +537,7 @@ void read_config(void)
                 list_array_count = split_comma_list(value, list_array);
                 if (list_array_count < 2)
                 {
-                    fatal("%s line %u: missing filter\n", config_filename, config_lineno);
+                    config_fatal("Missing filter");
                 }
 
                 peer = get_interface_by_name(list_array[0]);
@@ -524,20 +548,20 @@ void read_config(void)
 
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
                 {
-                    fatal("%s line %u: Only one peer outbound filter list per peer is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one peer outbound filter list per peer is allowed");
                 }
                 set_interface_peer_outbound_filter_list(interface, peer, DENY, &list_array[1], list_array_count - 1);
             }
             else
             {
-                fatal("%s line %u: Unknown interface parameter \"%s\"\n", config_filename, config_lineno, line);
+                config_fatal("Unknown interface parameter \"%s\"", line);
             }
         }
     }
 
     if (line != NULL)
     {
-        fatal("%s line %u: Syntax error\n", config_filename, config_lineno);
+        config_fatal("Syntax error");
     }
 
     fclose(fp);
