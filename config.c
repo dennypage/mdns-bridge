@@ -543,7 +543,11 @@ void read_config(void)
                 peer = get_interface_by_name(list_array[0]);
                 if (peer == NULL)
                 {
-                    fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, list_array[0]);
+                    config_fatal("Interface \"%s\" is not in the [global] interfaces list", list_array[0]);
+                }
+                if (peer == interface)
+                {
+                    config_fatal("An interface cannot have a peer outbound filter list for itself");
                 }
 
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
