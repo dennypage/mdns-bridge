@@ -509,22 +509,22 @@ static unsigned int dns_decode_queries(
         // NB: Changes in this switch need to be reflected in the outbound filter switch in dns_packet_encode()
         switch (query->type)
         {
-            // These query types are filtered on the owner domain name
+            // These query types are filtered by section and owner domain name
             case DNS_TYPE_SRV:
             case DNS_TYPE_TXT:
             case DNS_TYPE_HINFO:
             case DNS_TYPE_SVCB:
             case DNS_TYPE_HTTPS:
             case DNS_TYPE_ANY:
-                allowed = allowed_inbound(interface, &query->name);
+                allowed = filter_allowed_with_global(interface->inbound_filter_list, QUERY_SECTION, &query->name);
                 break;
 
-            // These query types are not filtered
+            // These query types are filtered by section only
             case DNS_TYPE_A:
             case DNS_TYPE_AAAA:
             case DNS_TYPE_PTR:
             case DNS_TYPE_OPT:
-                allowed = 1;
+                allowed = filter_allowed(interface->inbound_filter_list, QUERY_SECTION, NULL);
                 break;
 
             // Unsupported or unknown query types
@@ -608,16 +608,16 @@ static unsigned int dns_decode_rrs(
         // NB: Changes in this switch need to be reflected in the outbound filter switch in dns_packet_encode()
         switch (rr->type)
         {
-            // These resource types are filtered on the owner domain name
+            // These resource types are filtered by section and owner domain name
             case DNS_TYPE_SRV:
             case DNS_TYPE_TXT:
             case DNS_TYPE_HINFO:
             case DNS_TYPE_SVCB:
             case DNS_TYPE_HTTPS:
-                allowed = allowed_inbound(interface, &rr->name);
+                allowed = filter_allowed_with_global(interface->inbound_filter_list, RESOURCE_SECTION, &rr->name);
                 break;
 
-            // These resource types are filtered on a domain name in the rdata section
+            // These resource types are filtered by section and data domain name
             case DNS_TYPE_PTR:
             case DNS_TYPE_CNAME:
             case DNS_TYPE_DNAME:
@@ -638,9 +638,10 @@ static unsigned int dns_decode_rrs(
                     return 0;
                 }
 
-                allowed = allowed_inbound(interface, &rr->rdata_name);
+                allowed = filter_allowed_with_global(interface->inbound_filter_list, RESOURCE_SECTION, &rr->rdata_name);
                 break;
 
+            // A records are filtered by section only
             case DNS_TYPE_A:
                 // Sanity check
                 if (data_len < sizeof(struct in_addr))
@@ -657,10 +658,11 @@ static unsigned int dns_decode_rrs(
                 }
                 else
                 {
-                    allowed = 1;
+                    allowed = filter_allowed(interface->inbound_filter_list, RESOURCE_SECTION, NULL);
                 }
                 break;
 
+            // AAAA records are filtered by section only
             case DNS_TYPE_AAAA:
                 // Sanity check
                 if (data_len < sizeof(struct in6_addr))
@@ -677,14 +679,14 @@ static unsigned int dns_decode_rrs(
                 }
                 else
                 {
-                    allowed = 1;
+                    allowed = filter_allowed(interface->inbound_filter_list, RESOURCE_SECTION, NULL);
                 }
                 break;
 
-            // These resource types are not filtered
+            // These resource types are filtered by section only
             case DNS_TYPE_OPT:
             case DNS_TYPE_NSEC:
-                allowed = 1;
+                allowed = filter_allowed(interface->inbound_filter_list, RESOURCE_SECTION, NULL);
                 break;
 
             // Unsupported or unknown resource record type
