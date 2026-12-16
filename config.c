@@ -927,11 +927,11 @@ static void print_filter_list(
     {
         if (filter_list->count[QUERY_SECTION] == 0)
         {
-            printf("(%s all)\n", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
+            printf(" (%s all)\n", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
             return;
         }
 
-        printf("(%s) ", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
+        printf(" (%s) ", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
         for (index = 0; index < filter_list->count[QUERY_SECTION]; index++)
         {
             dns_labels_to_string(filter_list->names[QUERY_SECTION][index]->labels, filter_list->names[QUERY_SECTION][index]->length, string);
@@ -1038,7 +1038,7 @@ static void print_interface_ip(
                         printf(", %s", peer2->name);
                     }
                 }
-                printf("\n        filter: ");
+                printf("\n        filter:");
                 print_filter_list(filter_list, 8);
             }
         }
@@ -1053,7 +1053,7 @@ static void print_interface_ip(
             printf("      destination %u:\n", count++);
             printf("        interfaces: ");
             print_peer_list(peer_filter->peer_list, peer_filter->peer_count);
-            printf("        filter: ");
+            printf("        filter:");
             print_filter_list(peer_filter_list[peer_filter_index]->filter, 8);
         }
     }
@@ -1074,7 +1074,7 @@ void dump_config(void)
     printf("  disable ipv4 = %s\n", global_disable_ipv4 ? "true" : "false");
     printf("  disable ipv6 = %s\n", global_disable_ipv6 ? "true" : "false");
 
-    printf("  global filter: ");
+    printf("  global filter:");
     print_filter_list(global_filter_list, 2);
     printf("\n");
 
@@ -1086,9 +1086,9 @@ void dump_config(void)
         printf("  %s:\n", interface->name);
 
         // Print interface configuration
-        printf("    inbound filter: ");
+        printf("    inbound filter:");
         print_filter_list(interface->inbound_filter_list, 4);
-        printf("    outbound filter: ");
+        printf("    outbound filter:");
         print_filter_list(interface->outbound_filter_list, 4);
 
         if (interface->peer_outbound_filter_list)
@@ -1098,7 +1098,7 @@ void dump_config(void)
             {
                 if (interface->peer_outbound_filter_list[index])
                 {
-                    printf("      %s: ", configured_interface_list[index].name);
+                    printf("      %s:", configured_interface_list[index].name);
                     print_filter_list(interface->peer_outbound_filter_list[index], 6);
                 }
             }
