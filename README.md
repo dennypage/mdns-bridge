@@ -127,17 +127,17 @@ applies to all names.
 ##### Example filter list assignments using control tokens:
 ```
     # Allow specific filters for both query and resource records.
-    inbound_filters = <allow>, _ipp, _ipps, _airplay
+    inbound-filters = <allow>, _ipp, _ipps, _airplay
     # Deny specific filters for both query and resource records.
-    inbound_filters = <deny>, _http, _ssh
+    inbound-filters = <deny>, _http, _ssh
     # Specify independent filters for query and resource records.
-    inbound_filters = <q-deny>, _http, _ssh, <r-allow>, _ipp, _ipps, _airplay
+    inbound-filters = <q-deny>, _http, _ssh, <r-allow>, _ipp, _ipps, _airplay
     # Allow everything.
-    inbound_filters = <allow>
+    inbound-filters = <allow>
     # Deny everything.
-    inbound_filters = <deny>
+    inbound-filters = <deny>
     # Deny all queries, but allow all resource records (good for untrusted networks).
-    inbound_filters = <q-deny>, <r-allow>
+    inbound-filters = <q-deny>, <r-allow>
 ```
 
 #### Property name control
@@ -154,11 +154,11 @@ backward compatibility.
 ##### Example filter list assignments using property name control:
 ```
     # Allow specific filters for both query and resource records.
-    allow_inbound_filters = _ipp, _ipps, _airplay
+    allow-inbound-filters = _ipp, _ipps, _airplay
     # Deny specific filters for both query and resource records.
-    deny_inbound_filters = _http, _ssh, mywebserver._http
+    deny-inbound-filters = _http, _ssh, mywebserver._http
     # Deny everything.
-    deny_inbound_filters = <all>
+    deny-inbound-filters = <all>
 ```
 
 ---
