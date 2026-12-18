@@ -325,10 +325,12 @@ The following mDNS types are supported by mdns-bridge:
 | ANY     | 255  | All record types request  | Owner domain name         |
 
 ##### Notes:
+* Link local addresses in A and AAAA resource records are never forwarded.
 * While the A, AAAA, OPT and NSEC records are not filtered by name, they
   will not be forwarded if the section they are part of (queries or
   resource records) is a deny all list.
-* Link local addresses in A and AAAA resource records are never forwarded.
+* PTR records are filtered by name in resource records only. PTR queries
+  will always be forwarded unless the query section is a deny all list.
 
 ---
 
