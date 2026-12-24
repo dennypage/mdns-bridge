@@ -32,6 +32,7 @@
 #
 # If a filter list section is empty (no names provided), then the control
 # applies to all names.
+# The default behavior is to allow all queries and resource records.
 #
 # Example filter lists:
 #   # Allow specific filters for both query and resource records.
@@ -61,7 +62,7 @@
 # interface specific filters. Any names that are not allowed by the
 # filter list will be discarded from incoming packets.
 #
-# The default behavior is to allow all names.
+# The default behavior is to allow all.
 #
 [global]
   # The list of interfaces (mandatory).
@@ -85,7 +86,7 @@
 # inbound and outbound packets on the interface. These interface specific
 # filters are always applied after any global filters.
 #
-# The default behavior is to allow all names inbound and outbound.
+# The default behavior is to allow all inbound and outbound.
 #
 [ix0]
   # An optional filter list to apply to inbound packets on the interface.

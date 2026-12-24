@@ -124,7 +124,7 @@ The following control tokens are available:
 ##### Notes:
 * If a control token is followed by an empty list empty (no names provided),
   then the control applies to all names.
-* The default is to allow all queries and resource records.
+* The default behavior is to allow all queries and all resource records.
 
 ##### Example filter list assignments using control tokens:
 ```
@@ -206,7 +206,7 @@ configuration file.
     The default is `no`.
 * `inbound-filters`:<br>
     If defined, this filter list will be applied to incoming packets on all
-    interfaces. The default is to allow all names.
+    interfaces.
 * `allow-inbound-filters`:<br>
     This is the same as `inbound-filters` with an `<allow>` control token.
     Maintained for backward compatibility.
@@ -219,7 +219,7 @@ configuration file.
 * The global filter is applied immediately upon receipt of packets from
     any interface, prior to processing any interface specific filters.
     Interface specific filters do not override the global filter.
-* The default behavior is to allow all names.
+* The default behavior is to allow all.
 
 ---
 
@@ -259,10 +259,10 @@ an interface section are optional.
     Valid values are `yes` or `no`. The default is `no`.
 * `inbound-filters`:<br>
     If defined, the filter list list will be applied to incoming packets
-    on the interface. The default is to allow all names.
+    on the interface.
 * `outbound-filters`:<br>
     If defined, the filter list list will be applied to outgoing packets
-    on the interface. The default is to allow all names.
+    on the interface.
 * `peer-outbound-filters`:<br>
     If defined, the filter list will be applied to packets that originate
     from a specific peer interface. The value of this property is the peer
@@ -301,7 +301,7 @@ an interface section are optional.
     interface.
 * Outbound interface filters are applied prior to sending packets to
     the interface.
-* The default behavior is to allow all names inbound and outbound.
+* The default behavior is to allow all inbound and outbound.
 
 ---
 
