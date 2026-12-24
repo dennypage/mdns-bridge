@@ -5,26 +5,64 @@
 #
 
 #
+# The forwarding behavior of mdns-bridge is defined by filter lists. A
+# filter list is a comma separated list of tokens consisting of filters
+# (names), along with control tokens that indicate how the filters are
+# to be applied.
+#
+# The following control tokens are available:
+# <allow>
+#   Names that match one of the following filters are allowed in both queries
+#   and resource records. Names that do not match are denied.
+# <deny>
+#   Names that match one of the following filters are denied in both queries
+#   and resource records. Names that do not match are allowed.
+# <q-allow>
+#   Names that match one of the following filters are allowed in queries.
+#   Names that do not match are denied.
+# <q-deny>
+#   Names that match one of the following filters are denied in queries.
+#   Names that do not match are allowed.
+# <r-allow>
+#   Names that match one of the following filters are allowed in resource
+#   records. Names that do not match are denied.
+# <r-deny>
+#   Names that match one of the following filters are denied in resource
+#   records. Names that do not match are allowed.
+#
+# If a filter list section is empty (no names provided), then the control
+# applies to all names.
+# The default behavior is to allow all queries and resource records.
+#
+# Example filter lists:
+#   # Allow specific filters for both query and resource records.
+#   inbound-filters = <allow>, _ipp, _ipps, _airplay
+#   # Deny specific filters for both query and resource records.
+#   inbound-filters = <deny>, _http, _ssh
+#   # Specify independent filters for query and resource records.
+#   inbound-filters = <q-deny>, _http, _ssh, <r-allow>, _ipp, _ipps, _airplay
+#   # Allow everything.
+#   inbound-filters = <allow>
+#   # Deny everything.
+#   inbound-filters = <deny>
+#   # Deny all queries, but allow all resource records (good for untrusted
+#   # networks).
+#   inbound-filters = <q-deny>, <r-allow>
+#
+
+
+#
 # The global section is mandatory and must be the first section in the
 # configuration. The global section must provide the list of interfaces,
 # while all other parameters are optional.
 #
-# The global section may provide a list of inbound filters that are applied
-# to all interfaces. Either an allow list may be provided, or a deny list,
-# but not both. If provided, the global filter is applied immediately upon
-# receipt of packets from any interface prior to processing of any interface
-# specific filters.
+# The global section may provide a filter list that is applied to all
+# interfaces. If provided, the global filter is applied immediately upon
+# receipt of packets from any interface, prior to processing of any
+# interface specific filters. Any names that are not allowed by the
+# filter list will be discarded from incoming packets.
 #
-# An allow list is a comma separated list of filters defining names that may
-# be shared across interfaces. If an allow list is defined, any names that
-# do not match one of the filters in the list will be discarded from incoming
-# packets.
-#
-# A deny list is a comma separated list of filters defining names that may
-# not be shared by any interface. Any names that match one of the filters in
-# the list will be discarded from incoming packets.
-#
-# The default behavior is to allow all names.
+# The default behavior is to allow all.
 #
 [global]
   # The list of interfaces (mandatory).
@@ -36,36 +74,30 @@
   # Optionally disable ipv6 on all interfaces.
   disable-ipv6 = no
 
-  # An optional comma separated list of filters to globally allow
-  #allow-inbound-filters = _ipp, _ipps, _airplay, _ssh, _https
-
-  # An optional comma separated list of filters to globally deny
-  #deny-inbound-filters = _ssh, _http
+  # An optional filter list to apply to inbound packets on all interfaces.
+  #inbound-filters = <allow>, _ipp, _ipps, _airplay, _ssh, _https
 
 
 #
 # Interface sections are optional, and may be in any order. All parameters
 # within an interface section are optional.
 #
-# An interface section may provide interface specific lists of allow/deny
-# filters, for inbound and outbound packets on the interface. Interface
-# specific filters are always applied after any global filters.
+# An interface section may provide interface specific filter lists for
+# inbound and outbound packets on the interface. These interface specific
+# filters are always applied after any global filters.
 #
-# Similar to global filter lists, for a given packet direction, inbound or
-# outbound, either an allow list may be provided, or a deny list, but not
-# both.
-#
-# The default behavior is to allow all names inbound and outbound.
+# The default behavior is to allow all inbound and outbound.
 #
 [ix0]
-  # An optional comma separated list of filters to allow
-  #allow-inbound-filters = _airplay
+  # An optional filter list to apply to inbound packets on the interface.
+  #inbound-filters = <allow>, _airplay
 
-  # An optional comma separated list of outbound filters to allow
-  #allow-outbound-filters = _ssh, _https
+  # An optional filter list to apply to outbound packets on the interface.
+  #outbound-filters = <allow>, _ssh, _https
 
-  # An optional comma separated list of outbound filters to deny
-  #deny-outbound-filters = _ssh
+  # An optional filter list to apply to outbound packets that originate
+  # from a specific peer interface.
+  #peer-outbound-filters = igc1, <allow>, _ipp, _ipps
 
 [igc0]
   # Optionally Disable ipv4.
@@ -74,19 +106,16 @@
   # Optionally Disable ipv6.
   #disable-ipv6 = no
 
-  # An optional filter list to deny all inbound packets from this interface
-  #deny-inbound-filters = <all>
-
-  # An optional filter list to deny all outbound packets on this interface
-  #deny-outbound-filters = <all>
+  # An example filter list that denies all queries but allows resource records.
+  #inbound-filters = <q-deny>, <r-allow>
 
 [igc1]
   # Optionally Disable ipv6.
   #disable-ipv6 = yes
 
-  # An optional list of filters to allow or deny outbound for packets from specific peers
-  #peer-allow-outbound-filters = ix0, _ipp, _ipps
-  #peer-deny-outbound-filters = igc0, _airplay
+  # Example filter lists that allow or deny specific services from a peer.
+  #peer-outbound-filters = ix0, <allow>, _ipp, _ipps
+  #peer-outbound-filters = igc0, <deny>, _airplay
 
-  # An optional filter list to deny all packets from another interface
-  #peer-deny-outbound-filters = ix0, <all>
+  # Example filter list that denies all packets from a peer.
+  #peer-outbound-filters = igc0, <deny>

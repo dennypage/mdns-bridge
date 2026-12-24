@@ -404,18 +404,19 @@ static unsigned int dns_encode_queries(
         // NB: Entries in this switch need to match the source filter switch in dns_decode_queries()
         switch (query->type)
         {
-            // These query types are filtered on the owner domain name
+            // These query types are filtered by section and owner domain name
             case DNS_TYPE_SRV:
             case DNS_TYPE_TXT:
+            case DNS_TYPE_HINFO:
             case DNS_TYPE_SVCB:
             case DNS_TYPE_HTTPS:
             case DNS_TYPE_ANY:
-                allowed = allowed_outbound(send_filter_list, &query->name);
+                allowed = filter_allowed(send_filter_list, QUERY_SECTION, &query->name);
                 break;
 
-            // Other query types are not filtered
+            // Other query types are filtered by section only
             default:
-                allowed = 1;
+                allowed = filter_allowed(send_filter_list, QUERY_SECTION, NULL);
                 break;
         }
 
@@ -474,32 +475,32 @@ static unsigned int dns_encode_rrs(
         // NB: Entries in this switch need to match the source filter switch in dns_decode_rrs()
         switch (rr->type)
         {
-            // These resource types are filtered on the owner domain name
+            // These resource types are filtered by section and owner domain name
             case DNS_TYPE_SRV:
             case DNS_TYPE_TXT:
             case DNS_TYPE_HINFO:
             case DNS_TYPE_SVCB:
             case DNS_TYPE_HTTPS:
-                allowed = allowed_outbound(send_filter_list, &rr->name);
+                allowed = filter_allowed(send_filter_list, RESOURCE_SECTION, &rr->name);
                 break;
 
-            // These resource types are filtered on a domain name in the data section
+            // These resource types are filtered by section and data domain name
             case DNS_TYPE_PTR:
             case DNS_TYPE_CNAME:
             case DNS_TYPE_DNAME:
-                allowed = allowed_outbound(send_filter_list, &rr->rdata_name);
+                allowed = filter_allowed(send_filter_list, RESOURCE_SECTION, &rr->rdata_name);
                 break;
 
-            // Other resource types are not filtered
+            // Other resource types are filtered by section only
             default:
-                allowed = 1;
+                allowed = filter_allowed(send_filter_list, RESOURCE_SECTION, NULL);
                 break;
         }
 
         if (allowed)
         {
             // Encode the name
-            packet_offset = dns_encode_name(state, send_packet, packet_offset,&rr->name);
+            packet_offset = dns_encode_name(state, send_packet, packet_offset, &rr->name);
             if (packet_offset == 0)
             {
                 // If there was a problem encoding the name, drop the packet
@@ -606,22 +607,28 @@ unsigned int dns_encode_packet(
     packet_offset = sizeof(dns_header_t);
 
     // Encode the queries
-    packet_offset = dns_encode_queries(state, send_packet, packet_offset, send_filter_list, &query_count);
-    if (packet_offset == 0)
+    if (filter_allowed(send_filter_list, QUERY_SECTION, NULL))
     {
-        // If there was a problem encoding the queries, drop the packet
-        return 0;
+        packet_offset = dns_encode_queries(state, send_packet, packet_offset, send_filter_list, &query_count);
+        if (packet_offset == 0)
+        {
+            // If there was a problem encoding the queries, drop the packet
+            return 0;
+        }
     }
 
     // Encode the resource record sections (answer, authority, additional)
-    for (rr_section_type = 0; rr_section_type < NUM_RR_SECTION_TYPES; rr_section_type++)
+    if (filter_allowed(send_filter_list, RESOURCE_SECTION, NULL))
     {
-        packet_offset = dns_encode_rrs(state, rr_section_type, send_packet, packet_offset,
-            send_filter_list,  &rr_count[rr_section_type]);
-        if (packet_offset == 0)
+        for (rr_section_type = 0; rr_section_type < NUM_RR_SECTION_TYPES; rr_section_type++)
         {
-            // If there was a problem encoding the resource record, drop the packet
-            return 0;
+            packet_offset = dns_encode_rrs(state, rr_section_type, send_packet, packet_offset,
+                send_filter_list,  &rr_count[rr_section_type]);
+            if (packet_offset == 0)
+            {
+                // If there was a problem encoding the resource record, drop the packet
+                return 0;
+            }
         }
     }
 

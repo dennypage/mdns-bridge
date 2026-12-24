@@ -30,6 +30,7 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <ctype.h>
 
@@ -47,17 +48,40 @@
 #define KEY_INTERFACES                  "interfaces"
 #define KEY_DISABLE_PACKET_FILTERING    "disable-packet-filtering"
 
-// Keys common to global and interface sections
+// IP Keys
 #define KEY_DISABLE_IPV4                "disable-ipv4"
 #define KEY_DISABLE_IPV6                "disable-ipv6"
 
-// Keys specific to interface sections
+// Filter keys and tokens
+#define KEY_INBOUND_FILTERS             "inbound-filters"
+#define KEY_OUTBOUND_FILTERS            "outbound-filters"
+#define KEY_PEER_OUTBOUND_FILTERS       "peer-outbound-filters"
+#define TOKEN_ALLOW                     "<allow>"
+#define TOKEN_DENY                      "<deny>"
+#define TOKEN_Q_ALLOW                   "<q-allow>"
+#define TOKEN_R_ALLOW                   "<r-allow>"
+#define TOKEN_Q_DENY                    "<q-deny>"
+#define TOKEN_R_DENY                    "<r-deny>"
+
+// Old-style Filter keys
 #define KEY_ALLOW_INBOUND_FILTERS       "allow-inbound-filters"
 #define KEY_DENY_INBOUND_FILTERS        "deny-inbound-filters"
 #define KEY_ALLOW_OUTBOUND_FILTERS      "allow-outbound-filters"
 #define KEY_DENY_OUTBOUND_FILTERS       "deny-outbound-filters"
 #define KEY_PEER_ALLOW_OUTBOUND_FILTERS "peer-allow-outbound-filters"
 #define KEY_PEER_DENY_OUTBOUND_FILTERS  "peer-deny-outbound-filters"
+
+// Filter token types
+typedef enum
+{
+    TOKEN_TYPE_NONE                     = 0,
+    TOKEN_TYPE_ALLOW                    = 1,
+    TOKEN_TYPE_DENY                     = 2,
+    TOKEN_TYPE_Q_ALLOW                  = 3,
+    TOKEN_TYPE_Q_DENY                   = 4,
+    TOKEN_TYPE_R_ALLOW                  = 5,
+    TOKEN_TYPE_R_DENY                   = 6
+} filter_token_type_t;
 
 // Global config flags
 static unsigned int                     global_disable_ipv4 = 0;
@@ -66,6 +90,26 @@ static unsigned int                     global_disable_ipv6 = 0;
 // Current configuration line
 static unsigned int                     config_lineno = 0;
 
+
+
+//
+// Log a fatal configuration error
+//
+__attribute__ ((format (printf, 1, 2)))
+static void config_fatal(
+    const char *                format,
+    ...)
+{
+    va_list                     args;
+    char                        error_str[1024];
+
+    // Format the error string
+    va_start(args, format);
+    vsnprintf(error_str, sizeof(error_str), format, args);
+    va_end(args);
+
+    fatal("%s line %u: %s\n", config_filename, config_lineno, error_str);
+}
 
 
 //
@@ -119,7 +163,7 @@ static char * split_keyvalue(
     value = strchr(line, '=');
     if (value == NULL)
     {
-        fatal("%s line %u: Syntax error - missing assignment\n", config_filename, config_lineno);
+        config_fatal("Syntax error - missing assignment");
     }
     *value = '\0';
 
@@ -127,14 +171,14 @@ static char * split_keyvalue(
     trim_trailing_whitespace(line);
     if (*line == '\0')
     {
-        fatal("%s line %u: Syntax error - missing key\n", config_filename, config_lineno);
+        config_fatal("Syntax error - missing key");
     }
 
     // Trim the value and ensure it is not empty
     value = trim_leading_whitespace(value + 1);
     if (*value == '\0')
     {
-        fatal("%s line %u: Syntax error - missing value\n", config_filename, config_lineno);
+        config_fatal("Syntax error - missing value");
     }
 
     return (value);
@@ -160,7 +204,7 @@ static unsigned int split_comma_list(
         {
             if (index + 1 >= MAX_LIST_ARRAY)
             {
-                fatal("%s line %u: Invalid list - elements exceed max allowed (%u)\n", config_filename, config_lineno, MAX_LIST_ARRAY);
+                config_fatal("Invalid list - elements exceed max allowed (%u)", MAX_LIST_ARRAY);
             }
 
             // Terminate the current element
@@ -170,14 +214,14 @@ static unsigned int split_comma_list(
             // Ensure the current element is not empty
             if (*array[index] == '\0')
             {
-                fatal("%s line %u: Invalid list - empty element\n", config_filename, config_lineno);
+                config_fatal("Invalid list - empty element");
             }
 
             // Insure the next element is not empty
             str = trim_leading_whitespace(str + 1);
             if (*str == '\0')
             {
-                fatal("%s line %u: Invalid list - empty element\n", config_filename, config_lineno);
+                config_fatal("Invalid list - empty element");
             }
 
             // Add the new element to the array
@@ -227,6 +271,194 @@ static char * read_line(
 
 
 //
+// Determine if a string matches a filter token
+//
+static filter_token_type_t filter_token_compare(
+    char *                      str)
+{
+    if (strcmp(str, TOKEN_ALLOW) == 0)
+    {
+        return TOKEN_TYPE_ALLOW;
+    }
+    else if (strcmp(str, TOKEN_DENY) == 0)
+    {
+        return TOKEN_TYPE_DENY;
+    }
+    else if (strcmp(str, TOKEN_Q_ALLOW) == 0)
+    {
+        return TOKEN_TYPE_Q_ALLOW;
+    }
+    else if (strcmp(str, TOKEN_Q_DENY) == 0)
+    {
+        return TOKEN_TYPE_Q_DENY;
+    }
+    else if (strcmp(str, TOKEN_R_ALLOW) == 0)
+    {
+        return TOKEN_TYPE_R_ALLOW;
+    }
+    else if (strcmp(str, TOKEN_R_DENY) == 0)
+    {
+        return TOKEN_TYPE_R_DENY;
+    }
+
+    return TOKEN_TYPE_NONE;
+}
+
+
+//
+// Ensure a list has no (further) tokens
+//
+static void error_on_tokens(
+    char **                     list_array,
+    unsigned int                list_array_count,
+    unsigned int                list_array_offset)
+{
+    unsigned int                index;
+
+    for (index = list_array_offset; index < list_array_count; index++)
+    {
+        if (filter_token_compare(list_array[index]) != TOKEN_TYPE_NONE)
+        {
+            config_fatal("Invalid filter list - unexpected token \"%s\"\n", list_array[index]);
+        }
+    }
+}
+
+
+//
+// Parse a filter list array
+//
+static void parse_filter_list(
+    char **                     list_array,
+    unsigned int                list_array_count,
+    filter_type_t *             q_type,
+    unsigned int *              q_count,
+    char ***                    q_list,
+    filter_type_t *             r_type,
+    unsigned int *              r_count,
+    char ***                    r_list)
+{
+    unsigned int                list_array_offset;
+    unsigned int                index;
+    filter_token_type_t         token;
+
+    // Get the first token
+    token = filter_token_compare(list_array[0]);
+    if (token == TOKEN_TYPE_NONE)
+    {
+        config_fatal("Invalid filter list - missing allow/deny token\n");
+    }
+    list_array_offset = 1;
+
+    // Single allow/deny list for both query and resource sections
+    if (token == TOKEN_TYPE_ALLOW || token == TOKEN_TYPE_DENY)
+    {
+        // Assign both the query and resource filter lists to the same list
+        *q_type = (token == TOKEN_TYPE_ALLOW) ? ALLOW : DENY;
+        *q_list = &list_array[list_array_offset];
+        *q_count = list_array_count - list_array_offset;
+        *r_type = *q_type;
+        *r_list = *q_list;
+        *r_count = *q_count;
+
+        // Ensure there are no other tokens in the list
+        error_on_tokens(list_array, list_array_count, list_array_offset);
+        return;
+    }
+
+    // A query allow/deny list, possibly followed by a resource allow/deny list
+    if (token == TOKEN_TYPE_Q_ALLOW || token == TOKEN_TYPE_Q_DENY)
+    {
+        // Set the query filter list
+        *q_type = (token == TOKEN_TYPE_Q_ALLOW) ? ALLOW : DENY;
+        *q_list = &list_array[list_array_offset];
+
+        // Scan for a resource token in the list
+        for (index = list_array_offset; index < list_array_count; index++)
+        {
+            token = filter_token_compare(list_array[index]);
+            if (token == TOKEN_TYPE_NONE)
+            {
+                continue;
+            }
+
+            // Process a resource allow/deny list
+            if (token == TOKEN_TYPE_R_ALLOW || token == TOKEN_TYPE_R_DENY)
+            {
+                // Set the final query filter count
+                *q_count = index - list_array_offset;
+
+                // Set the resource filter list
+                list_array_offset = index + 1;
+                *r_type = (token == TOKEN_TYPE_R_ALLOW) ? ALLOW : DENY;
+                *r_list = &list_array[list_array_offset];
+                *r_count = list_array_count - list_array_offset;
+
+                // Ensure there are no other tokens in the list
+                error_on_tokens(list_array, list_array_count, list_array_offset);
+                return;
+            }
+
+            // Any other token is an error
+            config_fatal("Invalid filter list - unexpected token \"%s\"\n", list_array[index]);
+        }
+
+        // If no resource token was found, the query filter is the entire list
+        // and the resource filter list is empty
+        *q_count = list_array_count - list_array_offset;
+        *r_type = ALLOW;
+        *r_list = NULL;
+        *r_count = 0;
+    }
+
+    // A resource allow/deny list, possibly followed by a query allow/deny list
+    if (token == TOKEN_TYPE_R_ALLOW || token == TOKEN_TYPE_R_DENY)
+    {
+        // Set the query filter list
+        *r_type = (token == TOKEN_TYPE_R_ALLOW) ? ALLOW : DENY;
+        *r_list = &list_array[list_array_offset];
+
+        // Scan for a resource token in the list
+        for (index = list_array_offset; index < list_array_count; index++)
+        {
+            token = filter_token_compare(list_array[index]);
+            if (token == TOKEN_TYPE_NONE)
+            {
+                continue;
+            }
+
+            // Process a query allow/deny list
+            if (token == TOKEN_TYPE_Q_ALLOW || token == TOKEN_TYPE_Q_DENY)
+            {
+                // Set the final query filter count
+                *r_count = index - list_array_offset;
+
+                // Set the resource filter list
+                list_array_offset = index + 1;
+                *q_type = (token == TOKEN_TYPE_Q_ALLOW) ? ALLOW : DENY;
+                *q_list = &list_array[list_array_offset];
+                *q_count = list_array_count - list_array_offset;
+
+                // Ensure there are no other tokens in the list
+                error_on_tokens(list_array, list_array_count, list_array_offset);
+                return;
+            }
+
+            // Any other token is an error
+            config_fatal("Invalid filter list - unexpected token \"%s\"\n", list_array[index]);
+        }
+
+        // If no query token was found, the resource filter is the entire list
+        // and the query filter list is empty
+        *r_count = list_array_count - list_array_offset;
+        *q_type = ALLOW;
+        *q_list = NULL;
+        *q_count = 0;
+    }
+}
+
+
+//
 // Read and process the config file
 //
 void read_config(void)
@@ -241,6 +473,12 @@ void read_config(void)
     char *                      value;
     unsigned int                index;
     unsigned int                len;
+    filter_type_t               q_type;
+    unsigned int                q_count;
+    char **                     q_list;
+    filter_type_t               r_type;
+    unsigned int                r_count;
+    char **                     r_list;
 
     // Open the config file
     fp = fopen(config_filename, "r");
@@ -272,13 +510,13 @@ void read_config(void)
             list_array_count = split_comma_list(value, list_array);
             if (list_array_count < 2)
             {
-                fatal("%s line %u: A minimum of 2 interfaces are required\n", config_filename, config_lineno);
+                config_fatal("A minimum of 2 interfaces are required");
             }
 
             // Error if an interface list was previously defined
             if (configured_interface_list)
             {
-                fatal("%s line %u: Only one interface list is allowed\n", config_filename, config_lineno);
+                config_fatal("Only one interface list is allowed");
             }
 
             // Set the interface list
@@ -296,7 +534,7 @@ void read_config(void)
             }
             else
             {
-                fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV4, value);
+                config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV4, value);
             }
         }
         else if (strcmp(line, KEY_DISABLE_IPV6) == 0)
@@ -311,7 +549,7 @@ void read_config(void)
             }
             else
             {
-                fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV6, value);
+                config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV6, value);
             }
         }
         else if (strcmp(line, KEY_DISABLE_PACKET_FILTERING) == 0)
@@ -320,32 +558,43 @@ void read_config(void)
             logger("%s line %u: WARNING: the %s option is obsolete and has been ignored\n",
                     config_filename, config_lineno, KEY_DISABLE_PACKET_FILTERING);
         }
+        else if (strcmp(line, KEY_INBOUND_FILTERS) == 0)
+        {
+            if (global_filter_list)
+            {
+                config_fatal("Only one global filter list is allowed");
+            }
+            list_array_count = split_comma_list(value, list_array);
+            parse_filter_list(list_array, list_array_count, &q_type, &q_count, &q_list, &r_type, &r_count, &r_list);
+            set_global_filter_list(q_type, q_list, q_count, r_type, r_list, r_count);
+        }
         else if (strcmp(line, KEY_ALLOW_INBOUND_FILTERS) == 0)
         {
             if (global_filter_list)
             {
-                fatal("%s line %u: Only one global filter list is allowed\n", config_filename, config_lineno);
+                config_fatal("Only one global filter list is allowed");
             }
 
             list_array_count = split_comma_list(value, list_array);
-            set_global_filter_list(ALLOW, list_array, list_array_count);
+            error_on_tokens(list_array, list_array_count, 0);
+            set_global_filter_list(ALLOW, list_array, list_array_count, ALLOW, list_array, list_array_count);
         }
         else if (strcmp(line, KEY_DENY_INBOUND_FILTERS) == 0)
         {
             if (global_filter_list)
             {
-                fatal("%s line %u: Only one global filter list is allowed\n", config_filename, config_lineno);
+                config_fatal("Only one global filter list is allowed");
             }
 
             list_array_count = split_comma_list(value, list_array);
-            set_global_filter_list(DENY, list_array, list_array_count);
+            error_on_tokens(list_array, list_array_count, 0);
+            set_global_filter_list(DENY, list_array, list_array_count, DENY, list_array, list_array_count);
         }
         else
         {
-            fatal("%s line %u: Unknown [global] parameter \"%s\"\n", config_filename, config_lineno, line);
+            config_fatal("Unknown [global] parameter \"%s\"", line);
         }
     }
-
 
     // Ensure we found an interface list
     if (configured_interface_list == NULL)
@@ -379,7 +628,7 @@ void read_config(void)
         len = strlen(line);
         if (len == 0 || line[len - 1] != ']')
         {
-            fatal("%s line %u: Syntax error\n", config_filename, config_lineno);
+            config_fatal("Syntax error");
         }
         line[len - 1] = '\0';
 
@@ -389,14 +638,14 @@ void read_config(void)
         // Insure the interface name is valid
         if (strlen(line) == 0 || strpbrk(line, "[]") != NULL)
         {
-            fatal("%s line %u: Syntax error\n", config_filename, config_lineno);
+            config_fatal("Syntax error");
         }
 
         // Find the interface
         interface = get_interface_by_name(line);
         if (interface == NULL)
         {
-            fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, line);
+            config_fatal("Interface \"%s\" is not in the [global] interfaces list", line);
         }
 
         // Read the rest of the interface section
@@ -420,13 +669,13 @@ void read_config(void)
                 {
                     if (global_disable_ipv4)
                     {
-                        fatal("%s line %u: IPv4 is globally disabled\n", config_filename, config_lineno);
+                        config_fatal("IPv4 is globally disabled");
                     }
                     interface->disable_ip[IPV4] = 0;
                 }
                 else
                 {
-                    fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV4, value);
+                    config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV4, value);
                 }
             }
             else if (strcmp(line, KEY_DISABLE_IPV6) == 0)
@@ -439,105 +688,164 @@ void read_config(void)
                 {
                     if (global_disable_ipv6)
                     {
-                        fatal("%s line %u: IPv6 is globally disabled\n", config_filename, config_lineno);
+                        config_fatal("IPv6 is globally disabled");
                     }
                     interface->disable_ip[IPV6] = 0;
                 }
                 else
                 {
-                    fatal("%s line %u: Invalid value for %s \"%s\"\n", config_filename, config_lineno, KEY_DISABLE_IPV6, value);
+                    config_fatal("Invalid value for %s \"%s\"", KEY_DISABLE_IPV6, value);
                 }
+            }
+            else if (strcmp(line, KEY_INBOUND_FILTERS) == 0)
+            {
+                if (interface->inbound_filter_list)
+                {
+                    config_fatal("Only one inbound filter list per interface is allowed\n");
+                }
+                list_array_count = split_comma_list(value, list_array);
+                parse_filter_list(list_array, list_array_count, &q_type, &q_count, &q_list, &r_type, &r_count, &r_list);
+                set_interface_inbound_filter_list(interface, q_type, q_list, q_count, r_type, r_list, r_count);
+            }
+            else if (strcmp(line, KEY_OUTBOUND_FILTERS) == 0)
+            {
+                if (interface->outbound_filter_list)
+                {
+                    config_fatal("Only one outbound filter list per interface is allowed\n");
+                }
+                list_array_count = split_comma_list(value, list_array);
+                parse_filter_list(list_array, list_array_count, &q_type, &q_count, &q_list, &r_type, &r_count, &r_list);
+                set_interface_outbound_filter_list(interface, q_type, q_list, q_count, r_type, r_list, r_count);
+            }
+            else if (strcmp(line, KEY_PEER_OUTBOUND_FILTERS) == 0)
+            {
+                list_array_count = split_comma_list(value, list_array);
+                if (list_array_count < 2)
+                {
+                    config_fatal("Missing filter");
+                }
+
+                peer = get_interface_by_name(list_array[0]);
+                if (peer == NULL)
+                {
+                    config_fatal("Interface \"%s\" is not in the [global] interfaces list", list_array[0]);
+                }
+                if (peer == interface)
+                {
+                    config_fatal("An interface cannot have a peer outbound filter list for itself");
+                }
+                if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
+                {
+                    config_fatal("Only one peer outbound filter list per peer is allowed");
+                }
+
+                parse_filter_list(&list_array[1], list_array_count - 1, &q_type, &q_count, &q_list, &r_type, &r_count, &r_list);
+                set_interface_peer_outbound_filter_list(interface, peer, q_type, q_list, q_count, r_type, r_list, r_count);
             }
             else if (strcmp(line, KEY_ALLOW_INBOUND_FILTERS) == 0)
             {
                 if (interface->inbound_filter_list)
                 {
-                    fatal("%s line %u: Only one inbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one inbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
-                set_interface_inbound_filter_list(interface, ALLOW, list_array, list_array_count);
+                error_on_tokens(list_array, list_array_count, 0);
+                set_interface_inbound_filter_list(interface, ALLOW, list_array, list_array_count, ALLOW, list_array, list_array_count);
             }
             else if (strcmp(line, KEY_DENY_INBOUND_FILTERS) == 0)
             {
                 if (interface->inbound_filter_list)
                 {
-                    fatal("%s line %u: Only one inbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one inbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
-                set_interface_inbound_filter_list(interface, DENY, list_array, list_array_count);
+                error_on_tokens(list_array, list_array_count, 0);
+                set_interface_inbound_filter_list(interface, DENY, list_array, list_array_count, DENY, list_array, list_array_count);
             }
             else if (strcmp(line, KEY_ALLOW_OUTBOUND_FILTERS) == 0)
             {
                 if (interface->outbound_filter_list)
                 {
-                    fatal("%s line %u: Only one outbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one outbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
-                set_interface_outbound_filter_list(interface, ALLOW, list_array, list_array_count);
+                error_on_tokens(list_array, list_array_count, 0);
+                set_interface_outbound_filter_list(interface, ALLOW, list_array, list_array_count, ALLOW, list_array, list_array_count);
             }
             else if (strcmp(line, KEY_DENY_OUTBOUND_FILTERS) == 0)
             {
                 if (interface->outbound_filter_list)
                 {
-                    fatal("%s line %u: Only one outbound filter list per interface is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one outbound filter list per interface is allowed");
                 }
 
                 list_array_count = split_comma_list(value, list_array);
-                set_interface_outbound_filter_list(interface, DENY, list_array, list_array_count);
+                error_on_tokens(list_array, list_array_count, 0);
+                set_interface_outbound_filter_list(interface, DENY, list_array, list_array_count, DENY, list_array, list_array_count);
             }
             else if (strcmp(line, KEY_PEER_ALLOW_OUTBOUND_FILTERS) == 0)
             {
                 list_array_count = split_comma_list(value, list_array);
                 if (list_array_count < 2)
                 {
-                    fatal("%s line %u: missing filter\n", config_filename, config_lineno);
+                    config_fatal("Missing filter");
                 }
 
                 peer = get_interface_by_name(list_array[0]);
                 if (peer == NULL)
                 {
-                    fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, list_array[0]);
+                    config_fatal("Interface \"%s\" is not in the [global] interfaces list", list_array[0]);
                 }
-
+                if (peer == interface)
+                {
+                    config_fatal("An interface cannot have a peer outbound filter list for itself");
+                }
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
                 {
-                    fatal("%s line %u: Only one peer outbound filter list per peer is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one peer outbound filter list per peer is allowed");
                 }
-                set_interface_peer_outbound_filter_list(interface, peer, ALLOW, &list_array[1], list_array_count - 1);
+
+                error_on_tokens(&list_array[1], list_array_count - 1, 0);
+                set_interface_peer_outbound_filter_list(interface, peer, ALLOW, &list_array[1], list_array_count - 1, ALLOW, &list_array[1], list_array_count - 1);
             }
             else if (strcmp(line, KEY_PEER_DENY_OUTBOUND_FILTERS) == 0)
             {
                 list_array_count = split_comma_list(value, list_array);
                 if (list_array_count < 2)
                 {
-                    fatal("%s line %u: missing filter\n", config_filename, config_lineno);
+                    config_fatal("Missing filter");
                 }
 
                 peer = get_interface_by_name(list_array[0]);
                 if (peer == NULL)
                 {
-                    fatal("%s line %u: Interface \"%s\" is not in the [global] interfaces list\n", config_filename, config_lineno, list_array[0]);
+                    config_fatal("Interface \"%s\" is not in the [global] interfaces list", list_array[0]);
                 }
-
+                if (peer == interface)
+                {
+                    config_fatal("An interface cannot have a peer outbound filter list for itself");
+                }
                 if (interface->peer_outbound_filter_list && interface->peer_outbound_filter_list[peer->index])
                 {
-                    fatal("%s line %u: Only one peer outbound filter list per peer is allowed\n", config_filename, config_lineno);
+                    config_fatal("Only one peer outbound filter list per peer is allowed");
                 }
-                set_interface_peer_outbound_filter_list(interface, peer, DENY, &list_array[1], list_array_count - 1);
+
+                error_on_tokens(&list_array[1], list_array_count - 1, 0);
+                set_interface_peer_outbound_filter_list(interface, peer, DENY, &list_array[1], list_array_count - 1, DENY, &list_array[1], list_array_count - 1);
             }
             else
             {
-                fatal("%s line %u: Unknown interface parameter \"%s\"\n", config_filename, config_lineno, line);
+                config_fatal("Unknown interface parameter \"%s\"", line);
             }
         }
     }
 
     if (line != NULL)
     {
-        fatal("%s line %u: Syntax error\n", config_filename, config_lineno);
+        config_fatal("Syntax error");
     }
 
     fclose(fp);
@@ -548,13 +856,11 @@ void read_config(void)
 // Dump the configuration for human readability
 //
 static void print_peer_list(
-    char *                      prefix,
-    unsigned int                count,
-    interface_t *               list[])
+    interface_t *               list[],
+    unsigned int                count)
 {
     unsigned int                index;
 
-    printf("%s: ", prefix);
     for (index = 0; index < count; index++)
     {
         if (index < count - 1)
@@ -568,39 +874,83 @@ static void print_peer_list(
     }
 }
 
-static void print_filter_list(
-    char *                      prefix,
-    filter_list_t *             filter_list)
+
+static void print_filter_list_section(
+    filter_list_t *             filter_list,
+    filter_section_type_t       section_type,
+    int                         indent)
 {
     unsigned int                index;
     unsigned char               string[DNS_MAX_NAME_LEN];
 
-    if (filter_list == NULL)
+    printf("%*s%s: ", indent, "", section_type == QUERY_SECTION ? "query" : "resource");
+
+    if (filter_list->count[section_type] == 0)
     {
-        printf("%s: none\n", prefix);
+        printf("(%s all)\n", filter_list->type[section_type] == ALLOW ? "allow" : "deny");
         return;
     }
 
-    if (filter_list->filter_type == DENY_ALL)
+    printf("(%s) ", filter_list->type[section_type] == ALLOW ? "allow" : "deny");
+    for (index = 0; index < filter_list->count[section_type]; index++)
     {
-        printf("%s: (deny all)\n", prefix);
-        return;
-    }
-
-    printf("%s: (%s) ", prefix, filter_list->filter_type == ALLOW ? "allow" : "deny");
-    for (index = 0; index < filter_list->count; index++)
-    {
-        dns_labels_to_string(filter_list->names[index]->labels, filter_list->names[index]->length, string);
-        if (index < filter_list->count - 1)
+        dns_labels_to_string(filter_list->names[section_type][index]->labels, filter_list->names[section_type][index]->length, string);
+        if (index < filter_list->count[section_type] - 1)
         {
             printf("%s, ", string);
-
         }
         else
         {
             printf("%s\n", string);
         }
     }
+}
+
+
+static void print_filter_list(
+    filter_list_t *             filter_list,
+    int                         indent)
+{
+    unsigned int                index;
+    unsigned char               string[DNS_MAX_NAME_LEN];
+
+    if (filter_list == NULL)
+    {
+        printf("none (allow all)\n");
+        return;
+    }
+
+    // Are the section filters the same?
+    if (filter_list->type[QUERY_SECTION] == filter_list->type[RESOURCE_SECTION] &&
+        filter_list->count[QUERY_SECTION] == filter_list->count[RESOURCE_SECTION] &&
+        filter_list->names[QUERY_SECTION] == filter_list->names[RESOURCE_SECTION])
+    {
+        if (filter_list->count[QUERY_SECTION] == 0)
+        {
+            printf(" (%s all)\n", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
+            return;
+        }
+
+        printf(" (%s) ", filter_list->type[QUERY_SECTION] == ALLOW ? "allow" : "deny");
+        for (index = 0; index < filter_list->count[QUERY_SECTION]; index++)
+        {
+            dns_labels_to_string(filter_list->names[QUERY_SECTION][index]->labels, filter_list->names[QUERY_SECTION][index]->length, string);
+            if (index < filter_list->count[QUERY_SECTION] - 1)
+            {
+                printf("%s, ", string);
+            }
+            else
+            {
+                printf("%s\n", string);
+            }
+        }
+        return;
+    }
+
+    // Different filters for query and resource sections
+    printf("\n");
+    print_filter_list_section(filter_list, QUERY_SECTION, indent + 2);
+    print_filter_list_section(filter_list, RESOURCE_SECTION, indent + 2);
 }
 
 static void print_interface_ip(
@@ -619,8 +969,8 @@ static void print_interface_ip(
 
     if (interface->disable_ip[ip_type] == 0)
     {
-        printf("  %s configuration:\n", ip_type == IPV4 ? "IPv4" : "IPv6");
-        printf("   address: %s\n", ip_type == IPV4 ? interface->ipv4_addr_str : interface->ipv6_addr_str);
+        printf("    %s configuration:\n", ip_type == IPV4 ? "IPv4" : "IPv6");
+        printf("      address: %s\n", ip_type == IPV4 ? interface->ipv4_addr_str : interface->ipv6_addr_str);
 
         // Print peer interface list
         for (peer_index = 0; peer_index < configured_interface_count; peer_index++)
@@ -632,7 +982,7 @@ static void print_interface_ip(
             }
             break;
         }
-        printf("   peer interfaces: %s", peer->name);
+        printf("      peer interfaces: %s", peer->name);
         for (peer_index = peer_index + 1; peer_index < configured_interface_count; peer_index++)
         {
             peer = &configured_interface_list[peer_index];
@@ -673,8 +1023,8 @@ static void print_interface_ip(
 
             if (peer2_index >= peer_index)
             {
-                printf("   source %u:\n", count++);
-                printf("    interfaces: %s", peer->name);
+                printf("      source %u:\n", count++);
+                printf("        interfaces: %s", peer->name);
                 for (peer2_index = peer_index + 1; peer2_index < configured_interface_count; peer2_index++)
                 {
                     peer2 = &configured_interface_list[peer2_index];
@@ -688,8 +1038,8 @@ static void print_interface_ip(
                         printf(", %s", peer2->name);
                     }
                 }
-                printf("\n");
-                print_filter_list("    filter", filter_list);
+                printf("\n        filter:");
+                print_filter_list(filter_list, 8);
             }
         }
 
@@ -700,14 +1050,16 @@ static void print_interface_ip(
         {
             peer_filter = peer_filter_list[peer_filter_index];
 
-            printf("   destination %u:\n", count++);
-            print_peer_list("    interfaces", peer_filter->peer_count, peer_filter->peer_list);
-            print_filter_list("    filter", peer_filter_list[peer_filter_index]->filter);
+            printf("      destination %u:\n", count++);
+            printf("        interfaces: ");
+            print_peer_list(peer_filter->peer_list, peer_filter->peer_count);
+            printf("        filter:");
+            print_filter_list(peer_filter_list[peer_filter_index]->filter, 8);
         }
     }
     else
     {
-        printf("  %s disabled\n", ip_type == IPV4 ? "IPv4" : "IPv6");
+        printf("    %s configuration: disabled\n", ip_type == IPV4 ? "IPv4" : "IPv6");
     }
 }
 
@@ -719,17 +1071,11 @@ void dump_config(void)
 
     // Global section
     printf("\nGlobal settings:\n");
-    if (global_disable_ipv4) {
-        printf(" disable ipv4 = true\n");
-    } else {
-        printf(" disable ipv4 = false\n");
-    }
-    if (global_disable_ipv6) {
-        printf(" disable ipv6 = true\n");
-    } else {
-        printf(" disable ipv6 = false\n");
-    }
-    print_filter_list(" global filter", global_filter_list);
+    printf("  disable ipv4 = %s\n", global_disable_ipv4 ? "true" : "false");
+    printf("  disable ipv6 = %s\n", global_disable_ipv6 ? "true" : "false");
+
+    printf("  global filter:");
+    print_filter_list(global_filter_list, 2);
     printf("\n");
 
     printf("Interfaces:\n");
@@ -737,21 +1083,23 @@ void dump_config(void)
     for (interface_index = 0; interface_index < configured_interface_count; interface_index++)
     {
         interface = &configured_interface_list[interface_index];
-        printf(" %s:\n", interface->name);
+        printf("  %s:\n", interface->name);
 
         // Print interface configuration
-        print_filter_list("  inbound filter", interface->inbound_filter_list);
-        print_filter_list("  outbound filter", interface->outbound_filter_list);
+        printf("    inbound filter:");
+        print_filter_list(interface->inbound_filter_list, 4);
+        printf("    outbound filter:");
+        print_filter_list(interface->outbound_filter_list, 4);
 
         if (interface->peer_outbound_filter_list)
         {
-            printf("  peer specific outbound filters:\n");
+            printf("    peer specific outbound filters:\n");
             for (index = 0; index < configured_interface_count; index++)
             {
                 if (interface->peer_outbound_filter_list[index])
                 {
-                    printf("   %s", configured_interface_list[index].name);
-                    print_filter_list("", interface->peer_outbound_filter_list[index]);
+                    printf("      %s:", configured_interface_list[index].name);
+                    print_filter_list(interface->peer_outbound_filter_list[index], 6);
                 }
             }
         }
