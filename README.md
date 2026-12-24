@@ -121,8 +121,10 @@ The following control tokens are available:
   Names that match one of the following filters are denied in resource
   records. Names that do not match are allowed.
 
-If a filter list section is empty (no names provided), then the control
-applies to all names.
+##### Notes:
+* If a control token is followed by an empty list empty (no names provided),
+  then the control applies to all names.
+* The default is to allow all queries and resource records.
 
 ##### Example filter list assignments using control tokens:
 ```
